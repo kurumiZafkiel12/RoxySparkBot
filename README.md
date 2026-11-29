@@ -35,7 +35,22 @@
 
 ## 快速部署
 
-### 方式一：Docker Compose（推荐，内置 `mem_limit: 256m` 与中文字体）
+### 方式一：一键交互式配置与部署（推荐，无需手改 `.env`）
+
+拉取仓库后直接运行交互式向导，按提示填入 `BOT_TOKEN`、时区并选择 **Docker Compose** 或 **systemd 后台服务**即可自动完成配置与启动：
+
+```bash
+git clone https://github.com/kurumiZafkiel12/MeguminFunBot.git
+cd MeguminFunBot
+bash scripts/install.sh
+```
+
+> 如果在 Windows / macOS 本地仅需交互式生成 `.env` 文件，也可直接运行：
+> ```bash
+> python scripts/setup_env.py
+> ```
+
+### 方式二：手动 Docker Compose（内置 `mem_limit: 256m` 与中文字体）
 
 ```bash
 cp .env.example .env
