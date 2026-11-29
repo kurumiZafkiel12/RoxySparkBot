@@ -24,13 +24,14 @@ def create_collector_router(
     """低优先级被动采集器：记录群发言统计（无原文）并写入纯内存 /q 环形缓存。"""
     router = Router(name="collector")
 
-    @router.message(F.text | F.caption)
+    @router.message(F.text | F.caption | F.photo)
     async def on_any_message(message: Message) -> None:
         if not message.from_user or message.from_user.is_bot:
             return
 
         raw_text = (message.text or message.caption or "").strip()
-        if not raw_text:
+        photo_id = message.photo[-1].file_id if message.photo else None
+        if not raw_text and not photo_id:
             return
 
         # 1. 写入纯内存环形缓冲（用于 /q 2~5，不落盘；跳过以 / 开头的命令）
@@ -48,7 +49,6 @@ def create_collector_router(
                     or "[非文本消息]"
                 )[:MAX_REPLY_PREVIEW_LEN]
 
-            photo_id = message.photo[-1].file_id if message.photo else None
             quote_buffer.push(
                 message.chat.id,
                 BufferedMessage(

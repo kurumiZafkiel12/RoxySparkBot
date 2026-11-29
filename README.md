@@ -8,7 +8,8 @@
    - 被动采集群内普通文本消息（自动过滤命令、Bot 消息、纯数字与停用词），**仅持久化发言计数与分词聚合词频，不保存聊天原文**。
    - `/rank`：发言排行榜，支持内联按钮切换「今日 / 本周 / 本月 / 总榜」。
    - `/wc` / `/wordcloud`：生成高清中文词云图 + Top 10 热词文字榜，支持切换「今日 / 本周 / 本月」。
-   - `/wc_schedule`：群管理员配置每日/每周定时播报，支持重启自动恢复。
+   - `/wc_schedule`：群管理员配置每日/每周定时播报（支持快捷参数如 `/wc_schedule daily 21:30`），重启自动恢复。
+   - `/wc_stopword`：群管理员动态管理本群自定义词云停用词（`list` / `add` / `del`）。
 
 2. **群抽奖系统**
    - `/lottery`：群管理员发起抽奖（自动引导至私聊向导，避免群内刷屏），支持配置奖品、中奖人数、定时/满员/手动开奖。
@@ -97,4 +98,7 @@ pytest -v
 
 # 生成离线视觉样张 sample_wordcloud.png 与 sample_quote.webp
 python scripts/render_samples.py
+
+# 离线内存基准压测（实测 jieba + 并发渲染 RSS 占用）
+python scripts/bench_memory.py
 ```

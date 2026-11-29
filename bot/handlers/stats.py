@@ -200,6 +200,54 @@ def create_stats_router(
         ):
             await message.reply("⛔ 仅本群管理员可配置定时发言榜与词云播报。")
             return
+
+        # 支持快捷参数：/wc_schedule daily 21:30 | /wc_schedule weekly 20:00 | /wc_schedule off
+        args = (message.text or "").split()[1:]
+        if args:
+            mode = args[0].lower()
+            if mode == "off":
+                sched = await stats_service.repo.set_chat_schedule(
+                    chat_id=message.chat.id,
+                    schedule_type="off",
+                    timezone=stats_service.default_timezone,
+                )
+                scheduler.sync_chat_wordcloud_job(sched)
+                await message.reply("✅ 已关闭本群定时发言榜与词云播报。")
+                return
+            if mode in {"daily", "weekly"}:
+                hour, minute = 22, 0
+                if len(args) >= 2 and ":" in args[1]:
+                    try:
+                        h_s, m_s = args[1].split(":", 1)
+                        hour, minute = int(h_s), int(m_s)
+                        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                            raise ValueError
+                    except ValueError:
+                        await message.reply(
+                            "时间格式错误，请使用 <code>HH:MM</code>（如 <code>/wc_schedule daily 21:30</code>）。",
+                            parse_mode="HTML",
+                        )
+                        return
+                sched = await stats_service.repo.set_chat_schedule(
+                    chat_id=message.chat.id,
+                    schedule_type=mode,
+                    hour=hour,
+                    minute=minute,
+                    weekday=6,
+                    timezone=stats_service.default_timezone,
+                )
+                scheduler.sync_chat_wordcloud_job(sched)
+                desc = (
+                    f"每日 {hour:02d}:{minute:02d}"
+                    if mode == "daily"
+                    else f"每周日 {hour:02d}:{minute:02d}"
+                )
+                await message.reply(
+                    f"✅ 已设置定时播报：<b>{desc}</b>（时区：{sched.timezone}）",
+                    parse_mode="HTML",
+                )
+                return
+
         sched = await stats_service.repo.get_chat_schedule(
             message.chat.id, default_tz=stats_service.default_timezone
         )
@@ -211,10 +259,65 @@ def create_stats_router(
         await message.reply(
             f"⏰ <b>词云与发言榜定时播报设置</b>\n"
             f"当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>（时区：{sched.timezone}）\n"
-            f"请选择播报频率：",
+            f"请选择播报频率（或使用 <code>/wc_schedule daily 21:30</code> 自定义时间）：",
             parse_mode="HTML",
             reply_markup=build_schedule_keyboard(sched.schedule_type),
         )
+
+    @router.message(Command("wc_stopword"))
+    async def cmd_wc_stopword(message: Message, bot: Bot) -> None:
+        if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+            await message.reply("请在群组中使用 /wc_stopword 管理本群词云停用词。")
+            return
+        if not message.from_user or not await is_chat_admin(
+            bot, message.chat.id, message.from_user.id
+        ):
+            await message.reply("⛔ 仅本群管理员可管理自定义停用词。")
+            return
+
+        parts = (message.text or "").split(maxsplit=2)
+        if len(parts) < 2 or parts[1].lower() == "list":
+            words = sorted(await stats_service.repo.list_chat_stopwords(message.chat.id))
+            if not words:
+                await message.reply(
+                    "本群暂无自定义停用词。\n用法：<code>/wc_stopword add 签到</code> 或 <code>/wc_stopword del 签到</code>",
+                    parse_mode="HTML",
+                )
+            else:
+                joined = "、".join(f"<code>{w}</code>" for w in words[:50])
+                await message.reply(
+                    f"🚫 <b>本群自定义停用词（共 {len(words)} 个）</b>：\n{joined}",
+                    parse_mode="HTML",
+                )
+            return
+
+        action = parts[1].lower()
+        target_word = parts[2].strip() if len(parts) >= 3 else ""
+        if not target_word or len(target_word) > 32:
+            await message.reply("请指定 1~32 字的词汇，例如：<code>/wc_stopword add 签到</code>", parse_mode="HTML")
+            return
+
+        if action == "add":
+            added = await stats_service.repo.add_chat_stopword(message.chat.id, target_word)
+            await message.reply(
+                f"✅ 已将 <code>{target_word}</code> 加入本群词云停用词。"
+                if added
+                else f"<code>{target_word}</code> 已在停用词列表中。",
+                parse_mode="HTML",
+            )
+        elif action in {"del", "remove"}:
+            removed = await stats_service.repo.remove_chat_stopword(message.chat.id, target_word)
+            await message.reply(
+                f"✅ 已移除停用词 <code>{target_word}</code>。"
+                if removed
+                else f"停用词列表中未找到 <code>{target_word}</code>。",
+                parse_mode="HTML",
+            )
+        else:
+            await message.reply(
+                "用法：<code>/wc_stopword list</code> / <code>add 词</code> / <code>del 词</code>",
+                parse_mode="HTML",
+            )
 
     @router.callback_query(F.data.startswith("wcs:"))
     async def cb_wc_schedule_set(callback: CallbackQuery, bot: Bot) -> None:

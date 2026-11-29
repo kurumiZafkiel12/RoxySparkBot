@@ -145,6 +145,16 @@ class LotteryRepo:
             rows = await cur.fetchall()
         return [_row_to_lottery(r) for r in rows]
 
+    async def list_recent_lotteries(
+        self, chat_id: int, limit: int = 5
+    ) -> list[LotteryRecord]:
+        async with self.db.conn.execute(
+            "SELECT * FROM lotteries WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (chat_id, limit),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_lottery(r) for r in rows]
+
     async def add_participant(
         self,
         lottery_id: int,

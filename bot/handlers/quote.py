@@ -39,6 +39,17 @@ def _parse_quote_args(text: str | None) -> tuple[int, bool]:
 
 
 def _extract_sender_info(msg: Message) -> tuple[int, str]:
+    origin = getattr(msg, "forward_origin", None)
+    if origin is not None:
+        sender_user = getattr(origin, "sender_user", None)
+        if sender_user is not None:
+            return sender_user.id, sender_user.full_name
+        sender_user_name = getattr(origin, "sender_user_name", None)
+        if sender_user_name:
+            return abs(hash(sender_user_name)) % 100000, str(sender_user_name)
+        chat_origin = getattr(origin, "chat", None) or getattr(origin, "sender_chat", None)
+        if chat_origin is not None:
+            return chat_origin.id, getattr(chat_origin, "title", None) or "频道"
     if msg.from_user:
         return msg.from_user.id, msg.from_user.full_name
     if msg.sender_chat:

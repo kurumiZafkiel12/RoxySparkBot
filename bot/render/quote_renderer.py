@@ -274,7 +274,7 @@ def render_quote_sticker_webp(
     bubble_x = outer_pad + avatar_size + avatar_gap
     max_bubble_w = canvas_w - bubble_x - outer_pad
     pad_x = 16
-    pad_y = 12
+    pad_y = 14
     max_content_w = max_bubble_w - pad_x * 2
 
     name_font = font_manager.get_bold(19)

@@ -73,7 +73,10 @@ class StatsService:
         tz = self._get_tz()
         current = now.astimezone(tz) if now else datetime.now(tz)
         stat_date = current.date().isoformat()
-        words = self.tokenizer.tokenize(text)
+        extra_stops = await self.repo.list_chat_stopwords(chat_id)
+        words = [
+            w for w in self.tokenizer.tokenize(text) if w not in extra_stops
+        ]
         await self.repo.record_message(
             chat_id=chat_id,
             user_id=user_id,
@@ -133,6 +136,9 @@ class StatsService:
         freqs = await self.repo.get_word_frequencies(
             chat_id, start_date, end_date, limit=limit
         )
+        extra_stops = await self.repo.list_chat_stopwords(chat_id)
+        if extra_stops:
+            freqs = {k: v for k, v in freqs.items() if k not in extra_stops}
         top10 = list(freqs.items())[:10]
         return freqs, top10, label
 

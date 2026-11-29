@@ -261,3 +261,33 @@ class StatsRepo:
             )
             for r in rows
         ]
+
+    async def add_chat_stopword(self, chat_id: int, word: str) -> bool:
+        cleaned = word.strip().lower()
+        if not cleaned:
+            return False
+        async with self.db.write_lock:
+            cur = await self.db.conn.execute(
+                "INSERT OR IGNORE INTO chat_stopwords (chat_id, word) VALUES (?, ?)",
+                (chat_id, cleaned),
+            )
+            await self.db.conn.commit()
+            return (cur.rowcount or 0) > 0
+
+    async def remove_chat_stopword(self, chat_id: int, word: str) -> bool:
+        cleaned = word.strip().lower()
+        async with self.db.write_lock:
+            cur = await self.db.conn.execute(
+                "DELETE FROM chat_stopwords WHERE chat_id = ? AND word = ?",
+                (chat_id, cleaned),
+            )
+            await self.db.conn.commit()
+            return (cur.rowcount or 0) > 0
+
+    async def list_chat_stopwords(self, chat_id: int) -> set[str]:
+        async with self.db.conn.execute(
+            "SELECT word FROM chat_stopwords WHERE chat_id = ? ORDER BY word ASC",
+            (chat_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {str(r["word"]) for r in rows}

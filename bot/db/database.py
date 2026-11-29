@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS chat_daily_words (
 CREATE INDEX IF NOT EXISTS idx_chat_daily_words_chat_date
     ON chat_daily_words (chat_id, stat_date);
 
+CREATE TABLE IF NOT EXISTS chat_stopwords (
+    chat_id INTEGER NOT NULL,
+    word TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (chat_id, word)
+);
+
 CREATE TABLE IF NOT EXISTS lotteries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL,

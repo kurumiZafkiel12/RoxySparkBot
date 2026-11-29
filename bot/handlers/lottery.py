@@ -157,14 +157,22 @@ def create_lottery_router(
 
         me = await bot.get_me()
         deep_link = f"https://t.me/{me.username}?start=lottery_{message.chat.id}"
-        active = await lottery_service.repo.list_active_lotteries(message.chat.id)
+        recent = await lottery_service.repo.list_recent_lotteries(message.chat.id, limit=5)
+        active = [l for l in recent if l.status == "active"]
 
         lines = [
             "🎰 <b>群抽奖管理面板</b>",
             f"当前进行中的抽奖：<b>{len(active)}</b> 个",
-            "",
-            "点击下方按钮前往私聊配置新抽奖，避免在群内刷屏 👇",
         ]
+        if recent:
+            lines.append("\n📋 <b>本群近期抽奖记录</b>：")
+            badge_map = {"active": "🟢", "drawn": "🏁", "cancelled": "⛔"}
+            for lot in recent:
+                cnt = await lottery_service.repo.get_participant_count(lot.id)
+                lines.append(
+                    f"{badge_map.get(lot.status, '•')} <b>#{lot.id}</b> {html.escape(lot.prize_title)}（{cnt} 人参与）"
+                )
+        lines.append("\n点击下方按钮前往私聊配置新抽奖，避免在群内刷屏 👇")
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [InlineKeyboardButton(text="➕ 前往私聊创建新抽奖", url=deep_link)]
@@ -313,15 +321,33 @@ def create_lottery_router(
         msg: Message, state: FSMContext, edit: bool = False
     ) -> None:
         await state.set_state(LotteryCreateStates.requirement_mode)
+        data = await state.get_data()
+        req_in_chat = bool(data.get("req_in_chat", True))
+        req_min_msgs = int(data.get("req_min_msgs", 0))
+        req_min_days = int(data.get("req_min_days", 7))
+        req_channel = data.get("req_channel_id")
+
+        chat_label = "✅ 仅限本群成员（点此切换）" if req_in_chat else "⬜ 仅限本群成员（当前：无限制）"
+        msgs_label = (
+            f"✅ 活跃门槛：近 {req_min_days} 天 ≥ {req_min_msgs} 条（重设）"
+            if req_min_msgs > 0
+            else "💬 设置活跃发言门槛（近 N 天 ≥ M 条）"
+        )
+        chan_label = (
+            f"✅ 频道门槛：{req_channel}（重设）"
+            if req_channel
+            else "📢 设置必须关注指定频道"
+        )
+
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="✨ 无额外门槛（仅限本群成员）", callback_data="lotw_req:chat")],
-                [InlineKeyboardButton(text="🌍 完全无门槛", callback_data="lotw_req:none")],
-                [InlineKeyboardButton(text="💬 近 N 天本群发言 ≥ M 条", callback_data="lotw_req:msgs")],
-                [InlineKeyboardButton(text="📢 必须关注指定频道", callback_data="lotw_req:channel")],
+                [InlineKeyboardButton(text=chat_label, callback_data="lotw_req:toggle_chat")],
+                [InlineKeyboardButton(text=msgs_label, callback_data="lotw_req:msgs")],
+                [InlineKeyboardButton(text=chan_label, callback_data="lotw_req:channel")],
+                [InlineKeyboardButton(text="➡️ 完成门槛配置，进入确认", callback_data="lotw_req:done")],
             ]
         )
-        text = "第 5 步：请选择<b>参与门槛</b>："
+        text = "第 5 步：配置<b>参与门槛</b>（可自由组合多项条件）："
         if edit:
             await msg.edit_text(text, parse_mode="HTML", reply_markup=kb)
         else:
@@ -331,26 +357,27 @@ def create_lottery_router(
     async def wizard_req_mode(callback: CallbackQuery, state: FSMContext) -> None:
         req = (callback.data or "").split(":", 1)[1]
         await callback.answer()
-        if req == "none":
-            await state.update_data(req_in_chat=False, req_channel_id=None, req_min_msgs=0, req_min_days=7)
-            await _show_confirm(callback.message, state, edit=True)
-        elif req == "chat":
-            await state.update_data(req_in_chat=True, req_channel_id=None, req_min_msgs=0, req_min_days=7)
-            await _show_confirm(callback.message, state, edit=True)
+        data = await state.get_data()
+        if req == "toggle_chat":
+            cur = bool(data.get("req_in_chat", True))
+            await state.update_data(req_in_chat=not cur)
+            await _ask_requirement_mode(callback.message, state, edit=True)
         elif req == "msgs":
-            await state.update_data(req_kind="msgs", req_in_chat=True, req_channel_id=None)
+            await state.update_data(req_kind="msgs")
             await state.set_state(LotteryCreateStates.requirement_value)
             await callback.message.edit_text(
-                "请输入「天数 发言条数」，用空格隔开（例如 <code>7 10</code> 表示近 7 天在本群发言 ≥ 10 条）：",
+                "请输入「天数 发言条数」，用空格隔开（例如 <code>7 10</code> 表示近 7 天发言 ≥ 10 条；输入 <code>0</code> 清除此门槛）：",
                 parse_mode="HTML",
             )
         elif req == "channel":
-            await state.update_data(req_kind="channel", req_in_chat=True, req_min_msgs=0, req_min_days=7)
+            await state.update_data(req_kind="channel")
             await state.set_state(LotteryCreateStates.requirement_value)
             await callback.message.edit_text(
-                "请输入频道用户名或 ID（例如 <code>@your_channel</code>，需先将本 Bot 拉入该频道以校验关注状态）：",
+                "请输入频道用户名或 ID（例如 <code>@your_channel</code>，需先将本 Bot 拉入该频道；输入 <code>无</code> 清除此门槛）：",
                 parse_mode="HTML",
             )
+        elif req == "done":
+            await _show_confirm(callback.message, state, edit=True)
 
     @router.message(LotteryCreateStates.requirement_value)
     async def wizard_req_value(message: Message, state: FSMContext) -> None:
@@ -358,23 +385,29 @@ def create_lottery_router(
         req_kind = data.get("req_kind")
         raw = (message.text or "").strip()
         if req_kind == "msgs":
-            parts = raw.split()
-            try:
-                if len(parts) != 2:
-                    raise ValueError
-                days, min_msgs = int(parts[0]), int(parts[1])
-                if not (1 <= days <= 90 and 1 <= min_msgs <= 5000):
-                    raise ValueError
-            except ValueError:
-                await message.reply("格式错误，请输入两个正整数，例如：<code>7 10</code>", parse_mode="HTML")
-                return
-            await state.update_data(req_min_days=days, req_min_msgs=min_msgs)
+            if raw in {"0", "无", "clear"}:
+                await state.update_data(req_min_msgs=0, req_min_days=7)
+            else:
+                parts = raw.split()
+                try:
+                    if len(parts) != 2:
+                        raise ValueError
+                    days, min_msgs = int(parts[0]), int(parts[1])
+                    if not (1 <= days <= 90 and 1 <= min_msgs <= 5000):
+                        raise ValueError
+                except ValueError:
+                    await message.reply("格式错误，请输入两个正整数，例如：<code>7 10</code>（或 <code>0</code> 清除）", parse_mode="HTML")
+                    return
+                await state.update_data(req_min_days=days, req_min_msgs=min_msgs)
         elif req_kind == "channel":
-            if not (raw.startswith("@") or raw.lstrip("-").isdigit()):
-                await message.reply("请输入合法的频道用户名（以 @ 开头）或数字 ID。")
-                return
-            await state.update_data(req_channel_id=raw)
-        await _show_confirm(message, state, edit=False)
+            if raw in {"无", "0", "clear"}:
+                await state.update_data(req_channel_id=None)
+            else:
+                if not (raw.startswith("@") or raw.lstrip("-").isdigit()):
+                    await message.reply("请输入合法的频道用户名（以 @ 开头）或数字 ID（或回复 <code>无</code> 清除）。", parse_mode="HTML")
+                    return
+                await state.update_data(req_channel_id=raw)
+        await _ask_requirement_mode(message, state, edit=False)
 
     async def _show_confirm(msg: Message, state: FSMContext, edit: bool = False) -> None:
         data = await state.get_data()

@@ -5,10 +5,12 @@ import io
 
 from PIL import Image
 
+from bot.handlers.quote import _parse_quote_args
 from bot.render.fonts import FontManager
 from bot.render.pool import RenderPool
 from bot.render.quote_renderer import QuoteItem, render_quote_sticker_webp
 from bot.render.wordcloud_renderer import render_wordcloud_png
+from bot.services.quote_buffer import BufferedMessage, QuoteMessageBuffer
 
 
 def test_wordcloud_render_png():
@@ -86,3 +88,26 @@ async def test_render_pool_concurrency():
         assert results == [20, 40, 60]
     finally:
         pool.shutdown()
+
+
+def test_quote_buffer_and_arg_parsing():
+    assert _parse_quote_args("/q") == (1, False)
+    assert _parse_quote_args("/q 3") == (3, False)
+    assert _parse_quote_args("/q r") == (1, True)
+    assert _parse_quote_args("/q 4 r") == (4, True)
+    assert _parse_quote_args("/q 99") == (5, False)
+
+    buf = QuoteMessageBuffer(max_chats=2, maxlen_per_chat=4)
+    for mid in range(1, 6):
+        buf.push(-100, BufferedMessage(mid, 10, "惠惠", f"msg-{mid}"))
+
+    # 环形容量 4，msg-1 已被淘汰，剩下 2,3,4,5
+    assert buf.get_sequence(-100, 1, 2) is None
+    seq = buf.get_sequence(-100, 3, 5)
+    assert seq is not None
+    assert [m.message_id for m in seq] == [3, 4, 5]
+
+    # LRU 群数量上限 2
+    buf.push(-200, BufferedMessage(1, 11, "和真", "a"))
+    buf.push(-300, BufferedMessage(1, 12, "阿库娅", "b"))
+    assert buf.get_sequence(-100, 3, 1) is None

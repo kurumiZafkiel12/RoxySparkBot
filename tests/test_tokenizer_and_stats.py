@@ -83,3 +83,26 @@ async def test_stats_service_ranking_and_recent_window(stats_repo: StatsRepo):
     assert "红魔村" in html_text
     assert "惠惠" in html_text
     assert "66.7%" in html_text
+
+
+async def test_per_chat_custom_stopwords(stats_repo: StatsRepo):
+    tz = ZoneInfo("Asia/Shanghai")
+    svc = StatsService(stats_repo, Tokenizer(), default_timezone="Asia/Shanghai")
+    now = datetime(2026, 11, 30, 18, 0, tzinfo=tz)
+
+    await svc.record_text_message(
+        chat_id=-2001,
+        user_id=1,
+        display_name="惠惠",
+        username="megumin",
+        text="每日签到 爆裂魔法",
+        now=now,
+    )
+    freqs_before, _, _ = await svc.get_wordcloud_data(-2001, "today", now=now)
+    assert "签到" in freqs_before
+
+    assert await stats_repo.add_chat_stopword(-2001, "签到") is True
+    assert await stats_repo.add_chat_stopword(-2001, "签到") is False
+    freqs_after, _, _ = await svc.get_wordcloud_data(-2001, "today", now=now)
+    assert "签到" not in freqs_after
+    assert await stats_repo.remove_chat_stopword(-2001, "签到") is True
