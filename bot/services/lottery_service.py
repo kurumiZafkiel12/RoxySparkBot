@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import secrets
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Awaitable, Callable
+
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+
+from bot.db.lottery_repo import LotteryRecord, LotteryRepo, ParticipantRecord
+from bot.services.stats_service import StatsService
+
+logger = logging.getLogger(__name__)
+
+# (chat_id_or_channel, user_id) -> bool
+MemberCheckFn = Callable[[int | str, int], Awaitable[bool]]
+
+
+@dataclass(frozen=True)
+class JoinResult:
+    ok: bool
+    message: str
+    participant_count: int
+    should_auto_draw: bool = False
+
+
+@dataclass(frozen=True)
+class DrawResult:
+    executed: bool
+    lottery: LotteryRecord | None
+    winners: list[ParticipantRecord]
+    total_participants: int
+
+
+class ButtonRefreshThrottler:
+    """抽奖参与按钮防抖/节流刷新器：每抽奖每 3~5 秒最多编辑一次消息，防止 FloodWait。"""
+
+    def __init__(self, min_interval_sec: float = 3.5) -> None:
+        self.min_interval_sec = min_interval_sec
+        self._last_edit: dict[int, float] = {}
+        self._pending_tasks: dict[int, asyncio.Task] = {}
+
+    def schedule_refresh(
+        self,
+        lottery_id: int,
+        refresh_coro_factory: Callable[[], Awaitable[None]],
+    ) -> None:
+        existing = self._pending_tasks.get(lottery_id)
+        if existing and not existing.done():
+            return
+
+        now = time.monotonic()
+        elapsed = now - self._last_edit.get(lottery_id, 0.0)
+        delay = max(0.0, self.min_interval_sec - elapsed)
+
+        async def _runner() -> None:
+            try:
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                try:
+                    await refresh_coro_factory()
+                    self._last_edit[lottery_id] = time.monotonic()
+                except TelegramRetryAfter as exc:
+                    wait_sec = max(1.0, float(exc.retry_after) + 0.5)
+                    logger.warning(
+                        "抽奖 #%s 按钮刷新触发限流，延迟 %.1fs 重试", lottery_id, wait_sec
+                    )
+                    await asyncio.sleep(wait_sec)
+                    try:
+                        await refresh_coro_factory()
+                        self._last_edit[lottery_id] = time.monotonic()
+                    except Exception as inner_exc:
+                        logger.debug("抽奖 #%s 重试刷新失败: %s", lottery_id, inner_exc)
+                except TelegramBadRequest as exc:
+                    if "message is not modified" not in str(exc).lower():
+                        logger.warning("抽奖 #%s 按钮刷新失败: %s", lottery_id, exc)
+                except Exception as exc:
+                    logger.warning("抽奖 #%s 按钮刷新异常: %s", lottery_id, exc)
+            finally:
+                self._pending_tasks.pop(lottery_id, None)
+
+        self._pending_tasks[lottery_id] = asyncio.create_task(_runner())
+
+    def cancel(self, lottery_id: int) -> None:
+        task = self._pending_tasks.pop(lottery_id, None)
+        if task and not task.done():
+            task.cancel()
+
+    def cancel_all(self) -> None:
+        for task in list(self._pending_tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._pending_tasks.clear()
+
+
+class LotteryService:
+    """群抽奖核心业务：门槛校验（联动模块 1）、公平抽签、并发防重入。"""
+
+    def __init__(self, repo: LotteryRepo, stats_service: StatsService) -> None:
+        self.repo = repo
+        self.stats_service = stats_service
+        self._draw_locks: dict[int, asyncio.Lock] = {}
+        self._rng = secrets.SystemRandom()
+
+    def _get_lock(self, lottery_id: int) -> asyncio.Lock:
+        lock = self._draw_locks.get(lottery_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._draw_locks[lottery_id] = lock
+        return lock
+
+    async def join_lottery(
+        self,
+        *,
+        lottery_id: int,
+        user_id: int,
+        display_name: str,
+        username: str = "",
+        check_member_fn: MemberCheckFn | None = None,
+        now: datetime | None = None,
+    ) -> JoinResult:
+        lottery = await self.repo.get_lottery(lottery_id)
+        if not lottery:
+            return JoinResult(False, "未找到该抽奖活动。", 0)
+        if lottery.status != "active":
+            count = await self.repo.get_participant_count(lottery_id)
+            return JoinResult(False, "该抽奖已结束或已取消。", count)
+
+        # 1. 活跃门槛校验（联动模块 1 发言统计表，低成本优先）
+        if lottery.req_min_msgs > 0:
+            recent_msgs = await self.stats_service.get_user_recent_msg_count(
+                chat_id=lottery.chat_id,
+                user_id=user_id,
+                days=lottery.req_min_days,
+                now=now,
+            )
+            if recent_msgs < lottery.req_min_msgs:
+                count = await self.repo.get_participant_count(lottery_id)
+                return JoinResult(
+                    False,
+                    f"未达到发言门槛：近 {lottery.req_min_days} 天需在本群发言 ≥ {lottery.req_min_msgs} 条（你当前为 {recent_msgs} 条）。",
+                    count,
+                )
+
+        # 2. 群成员 / 频道关注校验
+        if lottery.req_in_chat and check_member_fn is not None:
+            in_chat = await check_member_fn(lottery.chat_id, user_id)
+            if not in_chat:
+                count = await self.repo.get_participant_count(lottery_id)
+                return JoinResult(False, "参与失败：你必须是本群成员。", count)
+
+        if lottery.req_channel_id and check_member_fn is not None:
+            in_channel = await check_member_fn(lottery.req_channel_id, user_id)
+            if not in_channel:
+                count = await self.repo.get_participant_count(lottery_id)
+                return JoinResult(
+                    False,
+                    f"参与失败：请先关注指定频道 {lottery.req_channel_id} 后再点击参与。",
+                    count,
+                )
+
+        # 3. 写入参与记录（防重复）
+        inserted, total = await self.repo.add_participant(
+            lottery_id=lottery_id,
+            user_id=user_id,
+            display_name=display_name[:64],
+            username=username[:64],
+        )
+        if not inserted:
+            return JoinResult(False, f"你已经参与过啦！（当前共 {total} 人）", total)
+
+        should_auto_draw = (
+            lottery.draw_mode == "count"
+            and lottery.target_count is not None
+            and total >= lottery.target_count
+        )
+        return JoinResult(
+            True,
+            f"🎉 参与成功！当前共 {total} 人参与，祝你中奖！",
+            total,
+            should_auto_draw=should_auto_draw,
+        )
+
+    async def draw_lottery(self, lottery_id: int) -> DrawResult:
+        """公平开奖（secrets.SystemRandom.sample），带锁与数据库原子防重入。"""
+        async with self._get_lock(lottery_id):
+            marked = await self.repo.try_mark_drawn(lottery_id)
+            if not marked:
+                return DrawResult(False, None, [], 0)
+
+            lottery = await self.repo.get_lottery(lottery_id)
+            participants = await self.repo.list_participants(lottery_id)
+            if not lottery:
+                return DrawResult(False, None, [], 0)
+
+            k = min(max(1, lottery.winner_count), len(participants))
+            winners = self._rng.sample(participants, k) if participants else []
+            await self.repo.save_winners(
+                lottery_id, [(w.user_id, w.display_name) for w in winners]
+            )
+            return DrawResult(
+                executed=True,
+                lottery=lottery,
+                winners=winners,
+                total_participants=len(participants),
+            )
+
+    async def cancel_lottery(self, lottery_id: int) -> bool:
+        async with self._get_lock(lottery_id):
+            return await self.repo.try_cancel(lottery_id)
+
+    @staticmethod
+    def format_card_html(
+        lottery: LotteryRecord,
+        participant_count: int,
+        winners: list[ParticipantRecord] | None = None,
+    ) -> str:
+        status_badge = {
+            "active": "🟢 进行中",
+            "drawn": "🏁 已开奖",
+            "cancelled": "⛔ 已取消",
+        }.get(lottery.status, lottery.status)
+
+        lines = [
+            f"💥 <b>群抽奖 #{lottery.id}</b> · {status_badge}",
+            f"🎁 <b>奖品</b>：{html.escape(lottery.prize_title)}",
+        ]
+        if lottery.prize_desc:
+            lines.append(f"📝 <b>说明</b>：{html.escape(lottery.prize_desc)}")
+        lines.append(f"🏆 <b>中奖名额</b>：{lottery.winner_count} 人")
+
+        # 开奖条件
+        if lottery.draw_mode == "time" and lottery.draw_at:
+            try:
+                dt = datetime.fromisoformat(lottery.draw_at)
+                draw_desc = f"定时开奖（{dt.strftime('%Y-%m-%d %H:%M %Z')}）"
+            except Exception:
+                draw_desc = f"定时开奖（{lottery.draw_at}）"
+        elif lottery.draw_mode == "count" and lottery.target_count:
+            draw_desc = f"满 {lottery.target_count} 人自动开奖"
+        else:
+            draw_desc = "由群管理员手动开奖"
+        lines.append(f"⏱ <b>开奖方式</b>：{html.escape(draw_desc)}")
+
+        # 参与门槛
+        reqs: list[str] = []
+        if lottery.req_in_chat:
+            reqs.append("本群成员")
+        if lottery.req_channel_id:
+            reqs.append(f"关注频道 {html.escape(lottery.req_channel_id)}")
+        if lottery.req_min_msgs > 0:
+            reqs.append(f"近 {lottery.req_min_days} 天本群发言 ≥ {lottery.req_min_msgs} 条")
+        req_text = "、".join(reqs) if reqs else "无门槛"
+        lines.append(f"🔑 <b>参与门槛</b>：{req_text}")
+        lines.append(f"👥 <b>当前参与</b>：{participant_count} 人")
+
+        if lottery.status == "drawn":
+            lines.append("")
+            if winners:
+                lines.append("🎊 <b>中奖名单</b>：")
+                for idx, w in enumerate(winners, start=1):
+                    lines.append(
+                        f'{idx}. <a href="tg://user?id={w.user_id}">{html.escape(w.display_name)}</a>'
+                    )
+            else:
+                lines.append("😢 本次抽奖无人参与，流拍。")
+
+        return "\n".join(lines)
+
+    @staticmethod
+    def format_announcement_html(
+        lottery: LotteryRecord,
+        winners: list[ParticipantRecord],
+        total_participants: int,
+    ) -> str:
+        lines = [
+            f"💥 <b>Explosion！群抽奖 #{lottery.id} 开奖啦！</b>",
+            f"🎁 <b>奖品</b>：{html.escape(lottery.prize_title)}",
+            f"👥 <b>总参与人数</b>：{total_participants} 人",
+            "",
+        ]
+        if winners:
+            lines.append("🎉 <b>恭喜以下中奖者</b>：")
+            for idx, w in enumerate(winners, start=1):
+                lines.append(
+                    f'{idx}. <a href="tg://user?id={w.user_id}">{html.escape(w.display_name)}</a>'
+                )
+            lines.append("\n请中奖同学留意私聊通知或联系群管理员领奖 ✨")
+        else:
+            lines.append("😢 本次抽奖无人参与，自动结束。")
+        return "\n".join(lines)
+
+
+def is_lottery_due(lottery: LotteryRecord, now: datetime | None = None) -> bool:
+    if lottery.draw_mode != "time" or not lottery.draw_at:
+        return False
+    current = now or datetime.now(timezone.utc)
+    try:
+        target = datetime.fromisoformat(lottery.draw_at)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        return target <= current
+    except Exception:
+        return False

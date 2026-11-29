@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+from aiogram import Router
+from aiogram.filters import Command, CommandStart
+from aiogram.types import Message
+
+HELP_TEXT = (
+    "💥 <b>MeguminFunBot · 群互动与活动工具</b>\n\n"
+    "📊 <b>发言统计 & 词云</b>\n"
+    "• <code>/rank</code> — 发言排行榜（支持切换 今日 / 本周 / 本月 / 总榜）\n"
+    "• <code>/wc</code> 或 <code>/wordcloud</code> — 生成本群高频词云 + Top 10 热词\n"
+    "• <code>/wc_schedule</code> — 管理员配置每日/每周定时播报\n\n"
+    "🎰 <b>群抽奖系统</b>\n"
+    "• <code>/lottery</code> — 管理员发起群抽奖（支持定时/满员/手动、活跃发言与频道关注门槛）\n\n"
+    "💬 <b>一键消息贴纸</b>\n"
+    "• 回复消息发 <code>/q</code> — 生成深色 Telegram 气泡贴纸\n"
+    "• <code>/q 2</code> ~ <code>/q 5</code> — 合并连续多条消息\n"
+    "• <code>/q r</code> — 同时渲染被回复消息的引用预览条\n\n"
+    "🔒 <i>隐私说明：本 Bot 仅统计发言计数与分词聚合词频，不持久化聊天原文。</i>"
+)
+
+
+def create_common_router() -> Router:
+    router = Router(name="common")
+
+    @router.message(CommandStart(deep_link=False))
+    async def cmd_start(message: Message) -> None:
+        await message.reply(HELP_TEXT, parse_mode="HTML")
+
+    @router.message(Command("help"))
+    async def cmd_help(message: Message) -> None:
+        await message.reply(HELP_TEXT, parse_mode="HTML")
+
+    return router

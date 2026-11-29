@@ -1,0 +1,100 @@
+# MeguminFunBot
+
+轻量级 Telegram **群互动与活动工具 Bot**（Python 3.11+ / `aiogram 3.x` / `aiosqlite` WAL / `APScheduler` / 纯 `Pillow` 渲染），面向 **1.9G 小内存 VPS** 设计，常驻内存可控，与安全群管机器人（如 `RezeGuardBot`）职责完全隔离。
+
+## 核心功能
+
+1. **发言统计 & 高频词云**
+   - 被动采集群内普通文本消息（自动过滤命令、Bot 消息、纯数字与停用词），**仅持久化发言计数与分词聚合词频，不保存聊天原文**。
+   - `/rank`：发言排行榜，支持内联按钮切换「今日 / 本周 / 本月 / 总榜」。
+   - `/wc` / `/wordcloud`：生成高清中文词云图 + Top 10 热词文字榜，支持切换「今日 / 本周 / 本月」。
+   - `/wc_schedule`：群管理员配置每日/每周定时播报，支持重启自动恢复。
+
+2. **群抽奖系统**
+   - `/lottery`：群管理员发起抽奖（自动引导至私聊向导，避免群内刷屏），支持配置奖品、中奖人数、定时/满员/手动开奖。
+   - **参与门槛联动**：支持无门槛 / 本群成员 / 关注指定频道（`getChatMember`）/ **近 N 天在本群发言 ≥ M 条**（直接查模块 1 统计表）。
+   - **防限流与公平性**：按钮人数刷新自带 3.5 秒节流防抖；使用 `secrets.SystemRandom().sample()` 公平抽签；数据库原子状态锁防并发重复开奖；重启后自动恢复未开奖定时任务并对已过期/满员任务补开奖。
+
+3. **`/q` 一键消息贴纸**
+   - 回复消息发 `/q` 生成深色 Telegram 气泡贴纸（透明背景、512px 规格 WebP）。
+   - 支持 `/q 2` ~ `/q 5` 连续合并多条消息（同人连续发言自动合并气泡，不同人分开显示头像），支持 `/q r` 渲染引用回复预览条，支持嵌入消息附图。
+   - 纯 `Pillow` 渲染（无 Chromium / Playwright 依赖），通过 `asyncio.Semaphore(2)` + 独立线程池执行。
+
+---
+
+## 重要前置配置（BotFather）
+
+本 Bot **不需要**群管理员删人/封人权限（普通发言和读消息权限即可），但为了让模块 1 统计全群普通发言，必须在 `@BotFather` 中**关闭 Privacy Mode**：
+
+1. 打开 `@BotFather`，发送 `/mybots` 选择本 Bot；
+2. 点击 **Bot Settings -> Group Privacy -> Turn off**；
+3. 如果 Bot 已经在群里，重新踢出并拉回群组即可生效。
+
+---
+
+## 快速部署
+
+### 方式一：Docker Compose（推荐，内置 `mem_limit: 256m` 与中文字体）
+
+```bash
+cp .env.example .env
+# 编辑 .env 填入 BOT_TOKEN（严禁提交 .env 到 Git 仓库）
+docker compose up -d --build
+docker compose logs -f
+```
+
+### 方式二：Linux VPS + systemd（与其他 Bot 共存安全运维）
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# 编辑 .env 填入 BOT_TOKEN
+```
+
+创建 `/etc/systemd/system/megumin-fun-bot.service`：
+
+```ini
+[Unit]
+Description=MeguminFunBot Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/MeguminFunBot
+EnvironmentFile=/opt/MeguminFunBot/.env
+Environment=MALLOC_ARENA_MAX=2
+ExecStart=/opt/MeguminFunBot/.venv/bin/python -m bot.main
+Restart=on-failure
+RestartSec=5
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
+```
+
+启停与查看日志（**多服务共存规范：一律使用精准 `systemctl` 命令，禁止泛匹配杀进程**）：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now megumin-fun-bot
+sudo systemctl status megumin-fun-bot
+sudo systemctl restart megumin-fun-bot
+journalctl -u megumin-fun-bot -f
+```
+
+---
+
+## 离线测试与视觉自测
+
+无需配置 `BOT_TOKEN`，本地即可直接运行全套单元测试与渲染样张脚本：
+
+```bash
+# 运行全部单元测试
+pytest -v
+
+# 生成离线视觉样张 sample_wordcloud.png 与 sample_quote.webp
+python scripts/render_samples.py
+```

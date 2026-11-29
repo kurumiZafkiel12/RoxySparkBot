@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import pytest
+
+from bot.db import Database, LotteryRepo, StatsRepo
+
+
+async def test_sqlite_wal_mode(db: Database):
+    mode = await db.get_journal_mode()
+    assert mode == "wal"
+
+
+async def test_stats_repo_record_and_query(stats_repo: StatsRepo):
+    await stats_repo.record_message(
+        chat_id=-1001,
+        user_id=101,
+        display_name="惠惠",
+        username="megumin",
+        stat_date="2026-11-30",
+        words=["爆裂", "魔法", "爆裂"],
+    )
+    await stats_repo.record_message(
+        chat_id=-1001,
+        user_id=102,
+        display_name="和真",
+        username="kazuma",
+        stat_date="2026-11-30",
+        words=["魔法", "冒险"],
+    )
+
+    entries, total = await stats_repo.get_ranking(-1001, "2026-11-30", "2026-11-30")
+    assert total == 2
+    assert len(entries) == 2
+
+    freqs = await stats_repo.get_word_frequencies(-1001, "2026-11-30", "2026-11-30")
+    assert freqs["爆裂"] == 2
+    assert freqs["魔法"] == 2
+    assert freqs["冒险"] == 1
+
+    count = await stats_repo.get_user_msg_count(-1001, 101, "2026-11-24", "2026-11-30")
+    assert count == 1
+
+
+async def test_lottery_repo_atomic_draw(lottery_repo: LotteryRepo):
+    lot = await lottery_repo.create_lottery(
+        chat_id=-1001,
+        creator_id=1,
+        prize_title="Steam 礼物卡",
+        winner_count=1,
+        draw_mode="manual",
+    )
+    inserted1, total1 = await lottery_repo.add_participant(lot.id, 101, "惠惠", "megumin")
+    inserted2, total2 = await lottery_repo.add_participant(lot.id, 101, "惠惠", "megumin")
+    assert inserted1 is True
+    assert total1 == 1
+    assert inserted2 is False
+    assert total2 == 1
+
+    assert await lottery_repo.try_mark_drawn(lot.id) is True
+    assert await lottery_repo.try_mark_drawn(lot.id) is False
