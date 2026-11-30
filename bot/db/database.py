@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS lotteries (
     req_channel_id TEXT,
     req_min_msgs INTEGER NOT NULL DEFAULT 0,
     req_min_days INTEGER NOT NULL DEFAULT 7,
+    roster_only INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     drawn_at TEXT
@@ -124,7 +125,17 @@ class Database:
         await self._conn.execute("PRAGMA busy_timeout=5000;")
         await self._conn.execute("PRAGMA foreign_keys=ON;")
         await self._conn.executescript(SCHEMA_SQL)
+        await self._ensure_migrations()
         await self._conn.commit()
+
+    async def _ensure_migrations(self) -> None:
+        """向后兼容旧库：自动补齐新增列，避免线上已有 SQLite 升级报错。"""
+        async with self.conn.execute("PRAGMA table_info(lotteries);") as cur:
+            cols = {str(r["name"]) for r in await cur.fetchall()}
+        if "roster_only" not in cols:
+            await self.conn.execute(
+                "ALTER TABLE lotteries ADD COLUMN roster_only INTEGER NOT NULL DEFAULT 0;"
+            )
 
     async def close(self) -> None:
         if self._conn is not None:

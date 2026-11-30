@@ -5,7 +5,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BufferedInputFile
+from aiogram.types import BotCommand, BufferedInputFile
 
 from bot.config import Config
 from bot.db import Database, LotteryRepo, StatsRepo
@@ -122,6 +122,20 @@ async def run_bot() -> None:
 
     scheduler.start()
     restored = await scheduler.restore_all_jobs()
+    try:
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description="开始使用 / 添加到群组"),
+                BotCommand(command="rank", description="查看本群发言排行榜"),
+                BotCommand(command="wc", description="生成本群高频词云"),
+                BotCommand(command="lottery", description="群管理员发起群抽奖"),
+                BotCommand(command="lottery_roster", description="指定 TG ID 名单定时抽奖"),
+                BotCommand(command="q", description="回复消息一键生成贴纸"),
+                BotCommand(command="help", description="查看全部指令说明"),
+            ]
+        )
+    except Exception as exc:
+        logger.warning("注册 Bot 命令菜单失败（不影响运行）: %s", exc)
     logger.info("RoxySparkBot 启动完成，恢复任务统计: %s", restored)
 
     try:

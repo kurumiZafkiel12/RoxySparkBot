@@ -6,7 +6,12 @@ from zoneinfo import ZoneInfo
 
 from bot.db import LotteryRepo, StatsRepo
 from bot.scheduler import SchedulerManager
-from bot.services.lottery_service import ButtonRefreshThrottler, LotteryService
+from bot.services.lottery_service import (
+    ButtonRefreshThrottler,
+    LotteryService,
+    parse_draw_time,
+    parse_roster_input,
+)
 from bot.services.stats_service import StatsService
 from bot.services.tokenizer import Tokenizer
 
@@ -177,3 +182,65 @@ async def test_scheduler_restart_recovery(
         assert mgr.scheduler.get_job(f"lottery_draw:{future.id}") is not None
     finally:
         mgr.shutdown()
+
+
+def test_parse_roster_input_and_draw_time():
+    raw = """
+    100001 张三
+    100002, 100003，100004
+    100005 100006 100007
+    100008
+    100009 李四
+    100010
+    100001 重复ID应去重
+    bad_line
+    """
+    entries, invalid = parse_roster_input(raw)
+    assert len(entries) == 10
+    assert entries[0] == (100001, "张三")
+    assert entries[8] == (100009, "李四")
+    assert invalid == ["bad_line"]
+
+    tz = ZoneInfo("Asia/Shanghai")
+    now = datetime(2026, 11, 30, 20, 0, tzinfo=tz)
+    tonight = parse_draw_time("22:00", "Asia/Shanghai", now=now)
+    assert tonight is not None
+    assert tonight.day == 30 and tonight.hour == 22
+
+    tomorrow = parse_draw_time("19:00", "Asia/Shanghai", now=now)
+    assert tomorrow is not None
+    assert tomorrow.day == 1 and tomorrow.hour == 19
+
+
+async def test_roster_only_lottery_flow(
+    stats_repo: StatsRepo, lottery_repo: LotteryRepo
+):
+    stats_svc = StatsService(stats_repo, Tokenizer())
+    lot_svc = LotteryService(lottery_repo, stats_svc)
+
+    lot = await lottery_repo.create_lottery(
+        chat_id=999999,
+        creator_id=999999,
+        prize_title="指定10人抽奖",
+        winner_count=2,
+        draw_mode="time",
+        draw_at="2026-11-30T22:00:00+08:00",
+        req_in_chat=False,
+        roster_only=True,
+    )
+    roster = [(100000 + i, f"成员{i}") for i in range(1, 11)]
+    total = await lottery_repo.add_participants_bulk(lot.id, roster)
+    assert total == 10
+
+    # 指定名单抽奖禁止外部用户自行点击报名
+    join_res = await lot_svc.join_lottery(
+        lottery_id=lot.id, user_id=888888, display_name="路人"
+    )
+    assert join_res.ok is False
+    assert "指定名单" in join_res.message
+
+    draw_res = await lot_svc.draw_lottery(lot.id)
+    assert draw_res.executed is True
+    assert draw_res.total_participants == 10
+    assert len(draw_res.winners) == 2
+    assert all(100001 <= w.user_id <= 100010 for w in draw_res.winners)

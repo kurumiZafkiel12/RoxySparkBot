@@ -22,6 +22,7 @@ class LotteryRecord:
     req_channel_id: str | None
     req_min_msgs: int
     req_min_days: int
+    roster_only: bool
     status: str  # 'active' | 'drawn' | 'cancelled'
     created_at: str
     drawn_at: str | None
@@ -60,6 +61,7 @@ def _row_to_lottery(row) -> LotteryRecord:
         req_channel_id=str(row["req_channel_id"]) if row["req_channel_id"] else None,
         req_min_msgs=int(row["req_min_msgs"]),
         req_min_days=int(row["req_min_days"]),
+        roster_only=bool(row["roster_only"]) if "roster_only" in row.keys() else False,
         status=str(row["status"]),
         created_at=str(row["created_at"]),
         drawn_at=str(row["drawn_at"]) if row["drawn_at"] is not None else None,
@@ -87,6 +89,7 @@ class LotteryRepo:
         req_channel_id: str | None = None,
         req_min_msgs: int = 0,
         req_min_days: int = 7,
+        roster_only: bool = False,
     ) -> LotteryRecord:
         async with self.db.write_lock:
             cur = await self.db.conn.execute(
@@ -94,9 +97,9 @@ class LotteryRepo:
                 INSERT INTO lotteries (
                     chat_id, creator_id, prize_title, prize_desc, winner_count,
                     draw_mode, draw_at, target_count,
-                    req_in_chat, req_channel_id, req_min_msgs, req_min_days, status
+                    req_in_chat, req_channel_id, req_min_msgs, req_min_days, roster_only, status
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
                 """,
                 (
                     chat_id,
@@ -111,6 +114,7 @@ class LotteryRepo:
                     req_channel_id,
                     req_min_msgs,
                     req_min_days,
+                    1 if roster_only else 0,
                 ),
             )
             lottery_id = int(cur.lastrowid)
@@ -180,6 +184,30 @@ class LotteryRepo:
                 total = int(row["cnt"]) if row else 0
             await self.db.conn.commit()
         return inserted, total
+
+    async def add_participants_bulk(
+        self,
+        lottery_id: int,
+        participants: list[tuple[int, str]],
+    ) -> int:
+        """批量写入指定名单参与者（自动去重），返回当前总人数。"""
+        async with self.db.write_lock:
+            if participants:
+                await self.db.conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO lottery_participants (lottery_id, user_id, display_name, username)
+                    VALUES (?, ?, ?, '')
+                    """,
+                    [(lottery_id, uid, name[:64]) for uid, name in participants],
+                )
+            async with self.db.conn.execute(
+                "SELECT COUNT(*) AS cnt FROM lottery_participants WHERE lottery_id = ?",
+                (lottery_id,),
+            ) as cnt_cur:
+                row = await cnt_cur.fetchone()
+                total = int(row["cnt"]) if row else 0
+            await self.db.conn.commit()
+        return total
 
     async def get_participant_count(self, lottery_id: int) -> int:
         async with self.db.conn.execute(

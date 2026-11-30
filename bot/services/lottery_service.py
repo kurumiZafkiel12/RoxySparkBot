@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable
+from zoneinfo import ZoneInfo
 
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
@@ -129,6 +131,9 @@ class LotteryService:
         if lottery.status != "active":
             count = await self.repo.get_participant_count(lottery_id)
             return JoinResult(False, "该抽奖已结束或已取消。", count)
+        if lottery.roster_only:
+            count = await self.repo.get_participant_count(lottery_id)
+            return JoinResult(False, "本抽奖为指定名单抽奖，仅限预设名单内的用户参与。", count)
 
         # 1. 活跃门槛校验（联动模块 1 发言统计表，低成本优先）
         if lottery.req_min_msgs > 0:
@@ -247,15 +252,18 @@ class LotteryService:
         lines.append(f"⏱ <b>开奖方式</b>：{html.escape(draw_desc)}")
 
         # 参与门槛
-        reqs: list[str] = []
-        if lottery.req_in_chat:
-            reqs.append("本群成员")
-        if lottery.req_channel_id:
-            reqs.append(f"关注频道 {html.escape(lottery.req_channel_id)}")
-        if lottery.req_min_msgs > 0:
-            reqs.append(f"近 {lottery.req_min_days} 天本群发言 ≥ {lottery.req_min_msgs} 条")
-        req_text = "、".join(reqs) if reqs else "无门槛"
-        lines.append(f"🔑 <b>参与门槛</b>：{req_text}")
+        if lottery.roster_only:
+            lines.append("🔒 <b>参与方式</b>：指定名单抽奖（仅限预设 TG 用户 ID）")
+        else:
+            reqs: list[str] = []
+            if lottery.req_in_chat:
+                reqs.append("本群成员")
+            if lottery.req_channel_id:
+                reqs.append(f"关注频道 {html.escape(lottery.req_channel_id)}")
+            if lottery.req_min_msgs > 0:
+                reqs.append(f"近 {lottery.req_min_days} 天本群发言 ≥ {lottery.req_min_msgs} 条")
+            req_text = "、".join(reqs) if reqs else "无门槛"
+            lines.append(f"🔑 <b>参与门槛</b>：{req_text}")
         lines.append(f"👥 <b>当前参与</b>：{participant_count} 人")
 
         if lottery.status == "drawn":
@@ -306,3 +314,101 @@ def is_lottery_due(lottery: LotteryRecord, now: datetime | None = None) -> bool:
         return target <= current
     except Exception:
         return False
+
+
+def parse_draw_time(
+    raw: str,
+    tz_name: str = "Asia/Shanghai",
+    now: datetime | None = None,
+) -> datetime | None:
+    """解析开奖时间：支持 30m/2h/1d、HH:MM（今/明日最近时刻）、YYYY-MM-DD HH:MM。"""
+    text = raw.strip()
+    if not text:
+        return None
+    tz = ZoneInfo(tz_name)
+    current = now.astimezone(tz) if now else datetime.now(tz)
+    lower = text.lower()
+
+    try:
+        if lower.endswith("m") and lower[:-1].isdigit():
+            dt = current + timedelta(minutes=int(lower[:-1]))
+        elif lower.endswith("h") and lower[:-1].isdigit():
+            dt = current + timedelta(hours=int(lower[:-1]))
+        elif lower.endswith("d") and lower[:-1].isdigit():
+            dt = current + timedelta(days=int(lower[:-1]))
+        elif re.fullmatch(r"\d{1,2}:\d{2}", text):
+            hour, minute = (int(x) for x in text.split(":", 1))
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                return None
+            dt = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if dt <= current + timedelta(seconds=30):
+                dt = dt + timedelta(days=1)
+        else:
+            dt = datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+    except ValueError:
+        return None
+
+    if dt <= current + timedelta(seconds=30):
+        return None
+    return dt
+
+
+def parse_roster_input(raw: str) -> tuple[list[tuple[int, str]], list[str]]:
+    """
+    解析指定名单输入，支持：
+    - 每行一个 TG 用户 ID（如 `123456789`）
+    - 每行 `ID 备注名`（如 `123456789 张三`）
+    - 逗号 / 中文逗号 / 分号 / 空格分隔的多个纯数字 ID
+    返回 (去重后的 [(user_id, display_name)], 无法解析的片段列表)。
+    """
+    seen: set[int] = set()
+    entries: list[tuple[int, str]] = []
+    invalid: list[str] = []
+
+    for raw_line in raw.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # 如果这一行包含多个逗号/分号分隔项，或者全是空格分隔的纯数字
+        tokens = [t.strip() for t in re.split(r"[,，;；]+", line) if t.strip()]
+        if len(tokens) == 1:
+            parts = tokens[0].split(maxsplit=1)
+            if parts[0].isdigit():
+                # 如果第二段也是纯数字（例如空格分隔的多个 ID），则全部按 ID 解析
+                sub_parts = tokens[0].split()
+                if all(p.isdigit() for p in sub_parts):
+                    for p in sub_parts:
+                        uid = int(p)
+                        if 10000 <= uid <= 999999999999:
+                            if uid not in seen:
+                                seen.add(uid)
+                                entries.append((uid, f"ID:{uid}"))
+                        else:
+                            invalid.append(p)
+                else:
+                    uid = int(parts[0])
+                    name = parts[1].strip()[:48] if len(parts) > 1 else f"ID:{uid}"
+                    if 10000 <= uid <= 999999999999:
+                        if uid not in seen:
+                            seen.add(uid)
+                            entries.append((uid, name))
+                    else:
+                        invalid.append(tokens[0])
+            else:
+                invalid.append(tokens[0])
+        else:
+            for tok in tokens:
+                sub = tok.split(maxsplit=1)
+                if sub and sub[0].isdigit():
+                    uid = int(sub[0])
+                    name = sub[1].strip()[:48] if len(sub) > 1 else f"ID:{uid}"
+                    if 10000 <= uid <= 999999999999:
+                        if uid not in seen:
+                            seen.add(uid)
+                            entries.append((uid, name))
+                    else:
+                        invalid.append(tok)
+                else:
+                    invalid.append(tok)
+
+    return entries, invalid
