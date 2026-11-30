@@ -1,35 +1,62 @@
 from __future__ import annotations
 
-from aiogram import Bot, Router
-from aiogram.enums import ChatType
-from aiogram.filters import Command, CommandStart
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+import html
+from typing import TYPE_CHECKING
 
-HELP_TEXT = (
-    "✨ <b>RoxySparkBot · 群互动与活动工具</b>\n\n"
-    "📊 <b>发言统计 & 词云</b>\n"
-    "• <code>/rank</code> — 发言排行榜（支持切换 今日 / 本周 / 本月 / 总榜）\n"
-    "• <code>/wc</code> 或 <code>/wordcloud</code> — 生成本群高频词云 + Top 10 热词\n"
-    "• <code>/wc_schedule</code> — 管理员配置定时播报（如 <code>/wc_schedule daily 21:30</code>）\n"
-    "• <code>/wc_stopword</code> — 管理员管理本群自定义词云停用词\n\n"
-    "🎰 <b>群抽奖系统</b>\n"
-    "• <code>/lottery</code> — 管理员发起群抽奖（支持定时/满员/手动、活跃发言与频道关注门槛）\n"
-    "• <code>/lottery_roster</code> — 指定 TG 用户 ID 名单定时抽奖（私聊/群内均可用）\n\n"
-    "💬 <b>一键消息贴纸</b>\n"
-    "• 回复消息发 <code>/q</code> — 生成深色 Telegram 气泡贴纸\n"
-    "• <code>/q 2</code> ~ <code>/q 5</code> — 合并连续多条消息\n"
-    "• <code>/q r</code> — 同时渲染被回复消息的引用预览条\n\n"
-    "🔒 <i>隐私说明：本 Bot 仅统计发言计数与分词聚合词频，不持久化聊天原文。</i>"
+from aiogram import Bot, F, Router
+from aiogram.enums import ChatMemberStatus, ChatType
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.filters import ChatMemberUpdatedFilter, Command, CommandStart, IS_MEMBER, IS_NOT_MEMBER
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    ChatMemberUpdated,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+from bot.handlers.stats import (
+    build_rank_keyboard,
+    build_schedule_keyboard,
+    build_stopwords_keyboard,
+    build_wc_keyboard,
+    is_chat_admin,
+)
+from bot.render import FontManager, RenderPool, render_wordcloud_png
+from bot.services.lottery_service import LotteryService
+from bot.services.stats_service import StatsService
+
+if TYPE_CHECKING:
+    from bot.scheduler.jobs import SchedulerManager
+
+PRIVATE_HOME_TEXT = (
+    "✨ <b>RoxySparkBot · 群互动与活动控制台</b>\n\n"
+    "直接点击下方按钮即可操作，无需死记指令 👇\n\n"
+    "• <b>添加到群组</b>：一键拉入群组并授予权限\n"
+    "• <b>指定名单定时抽奖</b>：粘贴 TG ID 列表，到点自动公平开奖\n"
+    "• <b>管理我的群组</b>：在私聊里直接查看群排行、词云、发抽奖、改定时播报\n"
+    "• <b>一键贴纸</b>：在群里或私聊回复消息发 <code>/q</code>（支持 <code>/q 2~5</code>、<code>/q r</code>）\n\n"
+    "🔒 <i>隐私说明：仅统计发言计数与聚合词频，不持久化聊天原文。</i>"
+)
+
+GROUP_HOME_TEXT = (
+    "✨ <b>RoxySparkBot · 群互动控制面板</b>\n\n"
+    "点击下方按钮即可直接使用本群各项互动功能 👇"
+)
+
+QUOTE_HELP_TEXT = (
+    "💬 <b>一键气泡贴纸（/q）用法</b>\n\n"
+    "• 回复任意消息发送 <code>/q</code> — 生成高清 Telegram 深色气泡贴纸（自动带群头衔徽章）\n"
+    "• 回复某条消息发送 <code>/q 2</code> ~ <code>/q 5</code> — 连续合并多条消息为一张贴纸\n"
+    "• 回复某条消息发送 <code>/q r</code> — 同时渲染被回复消息的引用预览条\n"
+    "• 支持组合使用，例如 <code>/q 3 r</code>；支持图片消息与彩色 Emoji ✨"
 )
 
 
-async def _build_start_keyboard(
-    bot: Bot, is_private: bool
-) -> InlineKeyboardMarkup | None:
-    if not is_private:
-        return None
+async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
     me = await bot.get_me()
-    rows = []
+    rows: list[list[InlineKeyboardButton]] = []
     if me.username:
         rows.append(
             [
@@ -46,29 +73,472 @@ async def _build_start_keyboard(
     rows.append(
         [
             InlineKeyboardButton(
-                text="🎯 创建指定名单定时抽奖",
-                callback_data="lot_roster_start",
-            )
+                text="🎯 指定名单定时抽奖", callback_data="lot_roster_start"
+            ),
+            InlineKeyboardButton(
+                text="📋 我的进行中抽奖", callback_data="menu:my_lotteries"
+            ),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🏘 管理我的群组", callback_data="menu:my_groups"
+            ),
+            InlineKeyboardButton(
+                text="💬 /q 贴纸用法", callback_data="menu:quote_help"
+            ),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def create_common_router() -> Router:
+async def build_group_home_keyboard(
+    bot: Bot, chat_id: int
+) -> InlineKeyboardMarkup:
+    me = await bot.get_me()
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text="📊 发言排行榜", callback_data="menu:grp_rank"),
+            InlineKeyboardButton(text="☁️ 生成高频词云", callback_data="menu:grp_wc"),
+        ]
+    ]
+    if me.username:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🎰 发起群抽奖",
+                    url=f"https://t.me/{me.username}?start=lottery_{chat_id}",
+                ),
+                InlineKeyboardButton(
+                    text="🎯 指定名单抽奖",
+                    url=f"https://t.me/{me.username}?start=roster_{chat_id}",
+                ),
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(text="⏰ 定时播报设置", callback_data="menu:grp_sched"),
+            InlineKeyboardButton(text="🚫 词云停用词", callback_data="menu:grp_sw"),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def create_common_router(
+    stats_service: StatsService,
+    lottery_service: LotteryService,
+    render_pool: RenderPool,
+    font_manager: FontManager,
+    scheduler: "SchedulerManager",
+) -> Router:
     router = Router(name="common")
 
-    @router.message(CommandStart(deep_link=False))
-    async def cmd_start(message: Message, bot: Bot) -> None:
-        kb = await _build_start_keyboard(
-            bot, is_private=(message.chat.type == ChatType.PRIVATE)
+    @router.my_chat_member(ChatMemberUpdatedFilter(IS_NOT_MEMBER >> IS_MEMBER))
+    async def on_added_to_group(event: ChatMemberUpdated, bot: Bot) -> None:
+        if event.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
+            return
+        await stats_service.repo.upsert_chat_info(
+            event.chat.id, event.chat.title or ""
         )
-        await message.reply(HELP_TEXT, parse_mode="HTML", reply_markup=kb)
+        kb = await build_group_home_keyboard(bot, event.chat.id)
+        try:
+            await bot.send_message(
+                chat_id=event.chat.id,
+                text=(
+                    f"✨ <b>RoxySparkBot 已加入 {html.escape(event.chat.title or '本群')}！</b>\n\n"
+                    "点下方按钮就能直接看发言榜、生成词云、发起抽奖，无需背指令 👇"
+                ),
+                parse_mode="HTML",
+                reply_markup=kb,
+            )
+        except Exception:
+            pass
 
-    @router.message(Command("help"))
-    async def cmd_help(message: Message, bot: Bot) -> None:
-        kb = await _build_start_keyboard(
-            bot, is_private=(message.chat.type == ChatType.PRIVATE)
+    @router.message(CommandStart(deep_link=False))
+    @router.message(Command("menu", "help"))
+    async def cmd_home(message: Message, bot: Bot) -> None:
+        if message.chat.type == ChatType.PRIVATE:
+            kb = await build_private_home_keyboard(bot)
+            await message.reply(PRIVATE_HOME_TEXT, parse_mode="HTML", reply_markup=kb)
+        else:
+            await stats_service.repo.upsert_chat_info(
+                message.chat.id, message.chat.title or ""
+            )
+            kb = await build_group_home_keyboard(bot, message.chat.id)
+            await message.reply(GROUP_HOME_TEXT, parse_mode="HTML", reply_markup=kb)
+
+    @router.callback_query(F.data == "menu:home")
+    async def cb_menu_home(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message:
+            await callback.answer()
+            return
+        if callback.message.chat.type == ChatType.PRIVATE:
+            kb = await build_private_home_keyboard(bot)
+            text = PRIVATE_HOME_TEXT
+        else:
+            kb = await build_group_home_keyboard(bot, callback.message.chat.id)
+            text = GROUP_HOME_TEXT
+        try:
+            await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    @router.callback_query(F.data == "menu:quote_help")
+    async def cb_quote_help(callback: CallbackQuery) -> None:
+        if not callback.message:
+            await callback.answer()
+            return
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ 返回主菜单", callback_data="menu:home")]
+            ]
         )
-        await message.reply(HELP_TEXT, parse_mode="HTML", reply_markup=kb)
+        try:
+            await callback.message.edit_text(
+                QUOTE_HELP_TEXT, parse_mode="HTML", reply_markup=kb
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    # ---------- 群内快捷面板回调 ----------
+    @router.callback_query(F.data == "menu:grp_rank")
+    async def cb_grp_rank(callback: CallbackQuery) -> None:
+        if not callback.message:
+            await callback.answer()
+            return
+        chat = callback.message.chat
+        text = await stats_service.format_ranking_html(
+            chat_id=chat.id, period="today", chat_title=chat.title or ""
+        )
+        await callback.answer()
+        await callback.message.answer(
+            text, parse_mode="HTML", reply_markup=build_rank_keyboard("today")
+        )
+
+    @router.callback_query(F.data == "menu:grp_wc")
+    async def cb_grp_wc(callback: CallbackQuery) -> None:
+        if not callback.message:
+            await callback.answer()
+            return
+        chat = callback.message.chat
+        freqs, top10, label = await stats_service.get_wordcloud_data(
+            chat_id=chat.id, period="today"
+        )
+        if not freqs:
+            await callback.answer(f"{label}暂无足够词频数据，先聊几句吧", show_alert=True)
+            return
+        await callback.answer("正在生成词云…")
+        title = f"{chat.title or '本群'} · {label}词云"
+        png_bytes = await render_pool.run(
+            render_wordcloud_png, freqs, font_manager, title
+        )
+        caption = stats_service.format_wordcloud_caption(
+            top10, label, chat.title or ""
+        )
+        await callback.message.answer_photo(
+            photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
+            caption=caption,
+            parse_mode="HTML",
+            reply_markup=build_wc_keyboard("today"),
+        )
+
+    @router.callback_query(F.data == "menu:grp_sched")
+    async def cb_grp_sched(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        chat = callback.message.chat
+        if not await is_chat_admin(bot, chat.id, callback.from_user.id):
+            await callback.answer("⛔ 仅本群管理员可设置定时播报", show_alert=True)
+            return
+        sched = await stats_service.repo.get_chat_schedule(
+            chat.id, default_tz=stats_service.default_timezone
+        )
+        status_map = {
+            "off": "已关闭",
+            "daily": f"每日 {sched.hour:02d}:{sched.minute:02d}",
+            "weekly": f"每周日 {sched.hour:02d}:{sched.minute:02d}",
+        }
+        await callback.answer()
+        await callback.message.answer(
+            f"⏰ <b>词云与发言榜定时播报设置</b>\n"
+            f"当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>（时区：{sched.timezone}）\n"
+            f"点击下方按钮直接切换：",
+            parse_mode="HTML",
+            reply_markup=build_schedule_keyboard(
+                sched.schedule_type, sched.hour, target_chat_id=chat.id
+            ),
+        )
+
+    @router.callback_query(F.data == "menu:grp_sw")
+    async def cb_grp_sw(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        chat = callback.message.chat
+        if not await is_chat_admin(bot, chat.id, callback.from_user.id):
+            await callback.answer("⛔ 仅本群管理员可管理停用词", show_alert=True)
+            return
+        words = sorted(await stats_service.repo.list_chat_stopwords(chat.id))
+        await callback.answer()
+        await callback.message.answer(
+            f"🚫 <b>本群自定义词云停用词（共 {len(words)} 个）</b>\n"
+            f"点击词条一键移除，或点击下方按钮新增：",
+            parse_mode="HTML",
+            reply_markup=build_stopwords_keyboard(chat.id, words),
+        )
+
+    # ---------- 私聊：我的进行中抽奖 ----------
+    @router.callback_query(F.data == "menu:my_lotteries")
+    async def cb_my_lotteries(callback: CallbackQuery) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        uid = callback.from_user.id
+        all_active = await lottery_service.repo.list_active_lotteries()
+        mine = [l for l in all_active if l.creator_id == uid]
+
+        rows: list[list[InlineKeyboardButton]] = []
+        if not mine:
+            text = "📋 <b>我的进行中抽奖</b>\n\n你目前没有正在进行的抽奖，点下方按钮立刻创建一个 👇"
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="🎯 创建指定名单定时抽奖", callback_data="lot_roster_start"
+                    )
+                ]
+            )
+        else:
+            lines = [f"📋 <b>我的进行中抽奖（共 {len(mine)} 个）</b>\n"]
+            for lot in mine[:8]:
+                cnt = await lottery_service.repo.get_participant_count(lot.id)
+                tag = "指定名单" if lot.roster_only else "群抽奖"
+                lines.append(
+                    f"• <b>#{lot.id}</b> [{tag}] {html.escape(lot.prize_title)}（{cnt} 人）"
+                )
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=f"⚡ 立即开奖 #{lot.id}",
+                            callback_data=f"lot_draw:{lot.id}",
+                        ),
+                        InlineKeyboardButton(
+                            text=f"❌ 取消 #{lot.id}",
+                            callback_data=f"lot_cancel:{lot.id}",
+                        ),
+                    ]
+                )
+            text = "\n".join(lines)
+        rows.append(
+            [InlineKeyboardButton(text="⬅️ 返回主菜单", callback_data="menu:home")]
+        )
+        try:
+            await callback.message.edit_text(
+                text,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    # ---------- 私聊：管理我的群组 ----------
+    @router.callback_query(F.data == "menu:my_groups")
+    async def cb_my_groups(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        uid = callback.from_user.id
+        known = await stats_service.repo.list_known_groups(limit=25)
+        managed: list[tuple[int, str]] = []
+        for cid, title in known:
+            if await is_chat_admin(bot, cid, uid):
+                managed.append((cid, title))
+
+        rows: list[list[InlineKeyboardButton]] = []
+        if not managed:
+            text = (
+                "🏘 <b>管理我的群组</b>\n\n"
+                "暂未发现你担任管理员的已接入群组。\n"
+                "把 Bot 拉入群组并在群里发一条消息（或点 /menu）后，群组就会出现在这里！"
+            )
+        else:
+            text = "🏘 <b>管理我的群组</b>\n\n请选择要管理的群组 👇"
+            for cid, title in managed[:15]:
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=f"💬 {title[:28]}",
+                            callback_data=f"menu:pm_grp:{cid}",
+                        )
+                    ]
+                )
+        rows.append(
+            [InlineKeyboardButton(text="⬅️ 返回主菜单", callback_data="menu:home")]
+        )
+        try:
+            await callback.message.edit_text(
+                text,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    @router.callback_query(F.data.startswith("menu:pm_grp:"))
+    async def cb_pm_group_panel(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user or not callback.data:
+            await callback.answer()
+            return
+        target_cid = int(callback.data.split(":")[2])
+        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
+            await callback.answer("⛔ 你不是该群管理员", show_alert=True)
+            return
+
+        me = await bot.get_me()
+        title = f"群组 {target_cid}"
+        try:
+            chat_obj = await bot.get_chat(target_cid)
+            if chat_obj.title:
+                title = chat_obj.title
+        except Exception:
+            pass
+
+        rows: list[list[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(
+                    text="📊 查看该群发言榜", callback_data=f"menu:pm_rank:{target_cid}"
+                ),
+                InlineKeyboardButton(
+                    text="☁️ 生成该群词云", callback_data=f"menu:pm_wc:{target_cid}"
+                ),
+            ]
+        ]
+        if me.username:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="🎰 为该群创建抽奖",
+                        url=f"https://t.me/{me.username}?start=lottery_{target_cid}",
+                    ),
+                    InlineKeyboardButton(
+                        text="🎯 为该群建名单抽奖",
+                        url=f"https://t.me/{me.username}?start=roster_{target_cid}",
+                    ),
+                ]
+            )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="⏰ 定时播报设置", callback_data=f"menu:pm_sched:{target_cid}"
+                ),
+                InlineKeyboardButton(
+                    text="🚫 管理停用词", callback_data=f"menu:pm_sw:{target_cid}"
+                ),
+            ]
+        )
+        rows.append(
+            [InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups")]
+        )
+        try:
+            await callback.message.edit_text(
+                f"🏘 <b>正在管理：{html.escape(title)}</b>\n\n请选择要执行的操作 👇",
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    @router.callback_query(F.data.startswith("menu:pm_rank:"))
+    async def cb_pm_rank(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user or not callback.data:
+            await callback.answer()
+            return
+        target_cid = int(callback.data.split(":")[2])
+        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
+            await callback.answer("⛔ 无权查看", show_alert=True)
+            return
+        text = await stats_service.format_ranking_html(chat_id=target_cid, period="week")
+        await callback.answer()
+        await callback.message.answer(text, parse_mode="HTML")
+
+    @router.callback_query(F.data.startswith("menu:pm_wc:"))
+    async def cb_pm_wc(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user or not callback.data:
+            await callback.answer()
+            return
+        target_cid = int(callback.data.split(":")[2])
+        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
+            await callback.answer("⛔ 无权查看", show_alert=True)
+            return
+        freqs, top10, label = await stats_service.get_wordcloud_data(
+            chat_id=target_cid, period="week"
+        )
+        if not freqs:
+            await callback.answer("该群本周暂无足够词频数据", show_alert=True)
+            return
+        await callback.answer("正在生成该群本周词云…")
+        png_bytes = await render_pool.run(
+            render_wordcloud_png, freqs, font_manager, f"群组 · {label}词云"
+        )
+        caption = stats_service.format_wordcloud_caption(top10, label)
+        await callback.message.answer_photo(
+            photo=BufferedInputFile(png_bytes, filename="wordcloud_week.png"),
+            caption=caption,
+            parse_mode="HTML",
+        )
+
+    @router.callback_query(F.data.startswith("menu:pm_sched:"))
+    async def cb_pm_sched(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user or not callback.data:
+            await callback.answer()
+            return
+        target_cid = int(callback.data.split(":")[2])
+        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
+            await callback.answer("⛔ 无权操作", show_alert=True)
+            return
+        sched = await stats_service.repo.get_chat_schedule(
+            target_cid, default_tz=stats_service.default_timezone
+        )
+        status_map = {
+            "off": "已关闭",
+            "daily": f"每日 {sched.hour:02d}:{sched.minute:02d}",
+            "weekly": f"每周日 {sched.hour:02d}:{sched.minute:02d}",
+        }
+        await callback.answer()
+        await callback.message.answer(
+            f"⏰ <b>定时播报设置</b>\n当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>",
+            parse_mode="HTML",
+            reply_markup=build_schedule_keyboard(
+                sched.schedule_type, sched.hour, target_chat_id=target_cid
+            ),
+        )
+
+    @router.callback_query(F.data.startswith("menu:pm_sw:"))
+    async def cb_pm_sw(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user or not callback.data:
+            await callback.answer()
+            return
+        target_cid = int(callback.data.split(":")[2])
+        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
+            await callback.answer("⛔ 无权操作", show_alert=True)
+            return
+        words = sorted(await stats_service.repo.list_chat_stopwords(target_cid))
+        await callback.answer()
+        await callback.message.answer(
+            f"🚫 <b>群自定义词云停用词（共 {len(words)} 个）</b>\n点击词条移除，或点下方按钮新增：",
+            parse_mode="HTML",
+            reply_markup=build_stopwords_keyboard(target_cid, words),
+        )
 
     return router

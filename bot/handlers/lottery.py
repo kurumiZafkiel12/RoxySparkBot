@@ -54,6 +54,40 @@ class RosterLotteryStates(StatesGroup):
     confirm = State()
 
 
+def _winner_count_keyboard(prefix: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="1 人", callback_data=f"{prefix}:1"),
+                InlineKeyboardButton(text="2 人", callback_data=f"{prefix}:2"),
+                InlineKeyboardButton(text="3 人", callback_data=f"{prefix}:3"),
+                InlineKeyboardButton(text="5 人", callback_data=f"{prefix}:5"),
+                InlineKeyboardButton(text="10 人", callback_data=f"{prefix}:10"),
+            ]
+        ]
+    )
+
+
+def _draw_time_keyboard(prefix: str, include_manual: bool = True) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(text="⏱ 30 分钟后", callback_data=f"{prefix}:30m"),
+            InlineKeyboardButton(text="⏱ 1 小时后", callback_data=f"{prefix}:1h"),
+            InlineKeyboardButton(text="⏱ 2 小时后", callback_data=f"{prefix}:2h"),
+        ],
+        [
+            InlineKeyboardButton(text="🌙 21:00", callback_data=f"{prefix}:21:00"),
+            InlineKeyboardButton(text="🌙 22:00", callback_data=f"{prefix}:22:00"),
+            InlineKeyboardButton(text="🌙 23:00", callback_data=f"{prefix}:23:00"),
+        ],
+    ]
+    if include_manual:
+        rows.append(
+            [InlineKeyboardButton(text="🖐 手动随时开奖", callback_data=f"{prefix}:manual")]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def build_lottery_card_keyboard(
     lottery: LotteryRecord, participant_count: int
 ) -> InlineKeyboardMarkup | None:
@@ -300,9 +334,30 @@ def create_lottery_router(
         await state.update_data(prize_title=title)
         await state.set_state(RosterLotteryStates.winner_count)
         await message.reply(
-            "第 2 步：请输入<b>中奖人数</b>（正整数，例如 <code>1</code>）：",
+            "第 2 步：请选择<b>中奖人数</b>（点下方按钮，或直接回复数字）：",
             parse_mode="HTML",
+            reply_markup=_winner_count_keyboard("lotr_wc"),
         )
+
+    async def _ask_roster_draw_time(msg: Message, state: FSMContext, edit: bool = False) -> None:
+        await state.set_state(RosterLotteryStates.draw_time)
+        text = (
+            f"第 3 步：请选择<b>开奖时间</b>（时区 <code>{default_timezone}</code>）：\n"
+            "直接点下方快捷按钮，或手动输入如 <code>22:30</code> / <code>2026-12-01 21:00</code>"
+        )
+        kb = _draw_time_keyboard("lotr_time", include_manual=True)
+        if edit:
+            await msg.edit_text(text, parse_mode="HTML", reply_markup=kb)
+        else:
+            await msg.reply(text, parse_mode="HTML", reply_markup=kb)
+
+    @router.callback_query(RosterLotteryStates.winner_count, F.data.startswith("lotr_wc:"))
+    async def roster_winner_count_btn(callback: CallbackQuery, state: FSMContext) -> None:
+        count = int((callback.data or "lotr_wc:1").split(":", 1)[1])
+        await state.update_data(winner_count=count)
+        await callback.answer(f"已选 {count} 人")
+        if callback.message:
+            await _ask_roster_draw_time(callback.message, state, edit=True)
 
     @router.message(RosterLotteryStates.winner_count)
     async def roster_winner_count(message: Message, state: FSMContext) -> None:
@@ -311,18 +366,39 @@ def create_lottery_router(
             if not (1 <= count <= 50):
                 raise ValueError
         except ValueError:
-            await message.reply("请输入 1~50 之间的整数。")
+            await message.reply("请输入 1~50 之间的整数，或点击上方按钮。")
             return
         await state.update_data(winner_count=count)
-        await state.set_state(RosterLotteryStates.draw_time)
-        await message.reply(
-            f"第 3 步：请输入<b>开奖时间</b>（当前时区 <code>{default_timezone}</code>）：\n"
-            "• 直接输入晚上时刻，例如 <code>22:00</code> 或 <code>21:30</code>\n"
-            "• 完整日期时间，例如 <code>2026-11-30 22:00</code>\n"
-            "• 相对时长，例如 <code>30m</code> / <code>2h</code>\n"
-            "• 或输入 <code>手动</code>（随时手动点按钮开奖）",
-            parse_mode="HTML",
+        await _ask_roster_draw_time(message, state, edit=False)
+
+    async def _ask_roster_ids(msg: Message, state: FSMContext, edit: bool = False) -> None:
+        await state.set_state(RosterLotteryStates.roster_ids)
+        text = (
+            "第 4 步：请直接发送<b>参与抽奖的 TG 用户 ID 名单</b>：\n"
+            "• 支持换行、空格或逗号分隔多个纯数字 ID\n"
+            "• 也支持每行写成 <code>123456789 昵称</code>（方便开奖展示）\n\n"
+            "示例：\n<code>123456789\n234567890 小明\n345678901</code>"
         )
+        if edit:
+            await msg.edit_text(text, parse_mode="HTML")
+        else:
+            await msg.reply(text, parse_mode="HTML")
+
+    @router.callback_query(RosterLotteryStates.draw_time, F.data.startswith("lotr_time:"))
+    async def roster_draw_time_btn(callback: CallbackQuery, state: FSMContext) -> None:
+        val = (callback.data or "").split(":", 1)[1]
+        if val == "manual":
+            await state.update_data(draw_mode="manual", draw_at=None)
+            await callback.answer("已选：手动开奖")
+        else:
+            dt = parse_draw_time(val, tz_name=default_timezone)
+            if not dt:
+                await callback.answer("时间无效，请重选", show_alert=True)
+                return
+            await state.update_data(draw_mode="time", draw_at=dt.isoformat())
+            await callback.answer(f"已选：{dt.strftime('%m-%d %H:%M')}")
+        if callback.message:
+            await _ask_roster_ids(callback.message, state, edit=True)
 
     @router.message(RosterLotteryStates.draw_time)
     async def roster_draw_time(message: Message, state: FSMContext) -> None:
@@ -333,20 +409,13 @@ def create_lottery_router(
             dt = parse_draw_time(raw, tz_name=default_timezone)
             if not dt:
                 await message.reply(
-                    "时间格式无效或早于当前时间，请重新输入（例如 <code>22:00</code>、<code>2h</code> 或 <code>手动</code>）。",
+                    "时间格式无效或早于当前时间，请重新输入（例如 <code>22:00</code>、<code>2h</code> 或点上方按钮）。",
                     parse_mode="HTML",
                 )
                 return
             await state.update_data(draw_mode="time", draw_at=dt.isoformat())
 
-        await state.set_state(RosterLotteryStates.roster_ids)
-        await message.reply(
-            "第 4 步：请直接发送<b>参与抽奖的 TG 用户 ID 名单</b>：\n"
-            "• 支持换行、空格或逗号分隔多个纯数字 ID\n"
-            "• 也支持每行写成 <code>123456789 昵称</code>（方便开奖展示）\n\n"
-            "示例：\n<code>123456789\n234567890 小明\n345678901</code>",
-            parse_mode="HTML",
-        )
+        await _ask_roster_ids(message, state, edit=False)
 
     @router.message(RosterLotteryStates.roster_ids)
     async def roster_ids_input(message: Message, state: FSMContext) -> None:
@@ -455,10 +524,34 @@ def create_lottery_router(
             return
         await state.update_data(prize_title=title)
         await state.set_state(LotteryCreateStates.prize_desc)
-        await message.reply(
-            "第 2 步：请输入<b>奖品说明</b>（不需要说明请直接回复 <code>无</code>）：",
-            parse_mode="HTML",
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="⏭ 跳过奖品说明", callback_data="lotw_skip_desc")]
+            ]
         )
+        await message.reply(
+            "第 2 步：请输入<b>奖品说明</b>（或直接点下方跳过按钮）：",
+            parse_mode="HTML",
+            reply_markup=kb,
+        )
+
+    async def _ask_wizard_winner_count(
+        msg: Message, state: FSMContext, edit: bool = False
+    ) -> None:
+        await state.set_state(LotteryCreateStates.winner_count)
+        text = "第 3 步：请选择<b>中奖人数</b>（点下方按钮，或直接回复数字）："
+        kb = _winner_count_keyboard("lotw_wc")
+        if edit:
+            await msg.edit_text(text, parse_mode="HTML", reply_markup=kb)
+        else:
+            await msg.reply(text, parse_mode="HTML", reply_markup=kb)
+
+    @router.callback_query(LotteryCreateStates.prize_desc, F.data == "lotw_skip_desc")
+    async def wizard_skip_desc(callback: CallbackQuery, state: FSMContext) -> None:
+        await state.update_data(prize_desc="")
+        await callback.answer("已跳过说明")
+        if callback.message:
+            await _ask_wizard_winner_count(callback.message, state, edit=True)
 
     @router.message(LotteryCreateStates.prize_desc)
     async def wizard_prize_desc(message: Message, state: FSMContext) -> None:
@@ -466,19 +559,11 @@ def create_lottery_router(
         if desc in {"无", "-", "skip", "跳过"}:
             desc = ""
         await state.update_data(prize_desc=desc[:300])
-        await state.set_state(LotteryCreateStates.winner_count)
-        await message.reply("第 3 步：请输入<b>中奖人数</b>（正整数，如 <code>1</code>）：", parse_mode="HTML")
+        await _ask_wizard_winner_count(message, state, edit=False)
 
-    @router.message(LotteryCreateStates.winner_count)
-    async def wizard_winner_count(message: Message, state: FSMContext) -> None:
-        try:
-            count = int((message.text or "").strip())
-            if not (1 <= count <= 50):
-                raise ValueError
-        except ValueError:
-            await message.reply("请输入 1~50 之间的整数。")
-            return
-        await state.update_data(winner_count=count)
+    async def _ask_wizard_draw_mode(
+        msg: Message, state: FSMContext, edit: bool = False
+    ) -> None:
         await state.set_state(LotteryCreateStates.draw_mode)
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -487,7 +572,31 @@ def create_lottery_router(
                 [InlineKeyboardButton(text="🖐 管理员手动开奖", callback_data="lotw_mode:manual")],
             ]
         )
-        await message.reply("第 4 步：请选择<b>开奖方式</b>：", parse_mode="HTML", reply_markup=kb)
+        text = "第 4 步：请选择<b>开奖方式</b>："
+        if edit:
+            await msg.edit_text(text, parse_mode="HTML", reply_markup=kb)
+        else:
+            await msg.reply(text, parse_mode="HTML", reply_markup=kb)
+
+    @router.callback_query(LotteryCreateStates.winner_count, F.data.startswith("lotw_wc:"))
+    async def wizard_winner_count_btn(callback: CallbackQuery, state: FSMContext) -> None:
+        count = int((callback.data or "lotw_wc:1").split(":", 1)[1])
+        await state.update_data(winner_count=count)
+        await callback.answer(f"已选 {count} 人")
+        if callback.message:
+            await _ask_wizard_draw_mode(callback.message, state, edit=True)
+
+    @router.message(LotteryCreateStates.winner_count)
+    async def wizard_winner_count(message: Message, state: FSMContext) -> None:
+        try:
+            count = int((message.text or "").strip())
+            if not (1 <= count <= 50):
+                raise ValueError
+        except ValueError:
+            await message.reply("请输入 1~50 之间的整数，或点击上方按钮。")
+            return
+        await state.update_data(winner_count=count)
+        await _ask_wizard_draw_mode(message, state, edit=False)
 
     @router.callback_query(LotteryCreateStates.draw_mode, F.data.startswith("lotw_mode:"))
     async def wizard_draw_mode(callback: CallbackQuery, state: FSMContext) -> None:
@@ -497,15 +606,26 @@ def create_lottery_router(
         if mode == "time":
             await state.set_state(LotteryCreateStates.draw_value)
             await callback.message.edit_text(
-                "请输入开奖时间：\n"
-                "• 支持相对时长，如 <code>30m</code>（30分钟后）、<code>2h</code>（2小时后）、<code>1d</code>（1天后）\n"
-                "• 或绝对时间（时区 " + default_timezone + "），如 <code>2026-12-01 21:00</code>",
+                f"请选择开奖时间（时区 <code>{default_timezone}</code>），或直接回复如 <code>22:30</code>：",
                 parse_mode="HTML",
+                reply_markup=_draw_time_keyboard("lotw_time", include_manual=False),
             )
         elif mode == "count":
             await state.set_state(LotteryCreateStates.draw_value)
             await callback.message.edit_text("请输入满多少人自动开奖（正整数，如 <code>20</code>）：", parse_mode="HTML")
         else:
+            await _ask_requirement_mode(callback.message, state, edit=True)
+
+    @router.callback_query(LotteryCreateStates.draw_value, F.data.startswith("lotw_time:"))
+    async def wizard_draw_time_btn(callback: CallbackQuery, state: FSMContext) -> None:
+        val = (callback.data or "").split(":", 1)[1]
+        dt = parse_draw_time(val, tz_name=default_timezone)
+        if not dt:
+            await callback.answer("时间无效", show_alert=True)
+            return
+        await state.update_data(draw_at=dt.isoformat())
+        await callback.answer(f"已选：{dt.strftime('%m-%d %H:%M')}")
+        if callback.message:
             await _ask_requirement_mode(callback.message, state, edit=True)
 
     @router.message(LotteryCreateStates.draw_value)

@@ -106,7 +106,11 @@ async def run_bot() -> None:
     )
 
     # 注册路由（注意 collector 必须放在最后，避免抢占命令）
-    dp.include_router(create_common_router())
+    dp.include_router(
+        create_common_router(
+            stats_service, lottery_service, render_pool, font_manager, scheduler
+        )
+    )
     dp.include_router(
         create_stats_router(stats_service, render_pool, font_manager, scheduler)
     )
@@ -125,7 +129,8 @@ async def run_bot() -> None:
     try:
         await bot.set_my_commands(
             [
-                BotCommand(command="start", description="开始使用 / 添加到群组"),
+                BotCommand(command="start", description="打开交互式主菜单"),
+                BotCommand(command="menu", description="打开群/私聊按钮面板"),
                 BotCommand(command="rank", description="查看本群发言排行榜"),
                 BotCommand(command="wc", description="生成本群高频词云"),
                 BotCommand(command="lottery", description="群管理员发起群抽奖"),

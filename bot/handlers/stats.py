@@ -7,6 +7,8 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
@@ -23,6 +25,10 @@ if TYPE_CHECKING:
     from bot.scheduler.jobs import SchedulerManager
 
 logger = logging.getLogger(__name__)
+
+
+class StopwordAddState(StatesGroup):
+    waiting_words = State()
 
 
 def build_rank_keyboard(current_period: str) -> InlineKeyboardMarkup:
@@ -43,16 +49,69 @@ def build_wc_keyboard(current_period: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
-def build_schedule_keyboard(current_type: str) -> InlineKeyboardMarkup:
-    options = [
-        ("off", "关闭定时播报"),
-        ("daily", "每日 22:00 播报"),
-        ("weekly", "每周日 22:00 播报"),
+def build_schedule_keyboard(
+    current_type: str,
+    current_hour: int = 22,
+    target_chat_id: int | None = None,
+) -> InlineKeyboardMarkup:
+    cid = str(target_chat_id) if target_chat_id is not None else "cur"
+    presets = [
+        ("daily", 20, "每日 20:00"),
+        ("daily", 21, "每日 21:00"),
+        ("daily", 22, "每日 22:00"),
+        ("daily", 23, "每日 23:00"),
+        ("weekly", 22, "每周日 22:00"),
+        ("off", 22, "🔕 关闭定时播报"),
     ]
-    rows = []
-    for key, label in options:
-        text = f"✅ {label}" if key == current_type else label
-        rows.append([InlineKeyboardButton(text=text, callback_data=f"wcs:{key}")])
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for mode, hour, label in presets:
+        active = (mode == "off" and current_type == "off") or (
+            mode == current_type and hour == current_hour
+        )
+        text = f"✅ {label}" if active else label
+        btn = InlineKeyboardButton(
+            text=text, callback_data=f"wcs:{cid}:{mode}:{hour}:0"
+        )
+        if mode == "off":
+            if row:
+                rows.append(row)
+                row = []
+            rows.append([btn])
+        else:
+            row.append(btn)
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+    if row:
+        rows.append(row)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def build_stopwords_keyboard(
+    chat_id: int, words: list[str]
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for w in words[:24]:
+        row.append(
+            InlineKeyboardButton(
+                text=f"❌ {w}",
+                callback_data=f"sw_del:{chat_id}:{w[:20]}",
+            )
+        )
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="➕ 添加停用词", callback_data=f"sw_add:{chat_id}"
+            )
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -259,9 +318,11 @@ def create_stats_router(
         await message.reply(
             f"⏰ <b>词云与发言榜定时播报设置</b>\n"
             f"当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>（时区：{sched.timezone}）\n"
-            f"请选择播报频率（或使用 <code>/wc_schedule daily 21:30</code> 自定义时间）：",
+            f"点击下方按钮直接选择播报时间：",
             parse_mode="HTML",
-            reply_markup=build_schedule_keyboard(sched.schedule_type),
+            reply_markup=build_schedule_keyboard(
+                sched.schedule_type, sched.hour, target_chat_id=message.chat.id
+            ),
         )
 
     @router.message(Command("wc_stopword"))
@@ -278,17 +339,16 @@ def create_stats_router(
         parts = (message.text or "").split(maxsplit=2)
         if len(parts) < 2 or parts[1].lower() == "list":
             words = sorted(await stats_service.repo.list_chat_stopwords(message.chat.id))
-            if not words:
-                await message.reply(
-                    "本群暂无自定义停用词。\n用法：<code>/wc_stopword add 签到</code> 或 <code>/wc_stopword del 签到</code>",
-                    parse_mode="HTML",
-                )
-            else:
-                joined = "、".join(f"<code>{w}</code>" for w in words[:50])
-                await message.reply(
-                    f"🚫 <b>本群自定义停用词（共 {len(words)} 个）</b>：\n{joined}",
-                    parse_mode="HTML",
-                )
+            desc = (
+                "点击下方词条即可一键移除，或点击「➕ 添加停用词」新增："
+                if words
+                else "本群暂无自定义停用词，点击下方按钮一键添加："
+            )
+            await message.reply(
+                f"🚫 <b>本群自定义词云停用词（共 {len(words)} 个）</b>\n{desc}",
+                parse_mode="HTML",
+                reply_markup=build_stopwords_keyboard(message.chat.id, words),
+            )
             return
 
         action = parts[1].lower()
@@ -319,32 +379,114 @@ def create_stats_router(
                 parse_mode="HTML",
             )
 
+    @router.callback_query(F.data.startswith("sw_del:"))
+    async def cb_stopword_del(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.data or not callback.from_user:
+            await callback.answer()
+            return
+        parts = callback.data.split(":", 2)
+        if len(parts) != 3:
+            await callback.answer()
+            return
+        target_chat_id = int(parts[1])
+        word = parts[2]
+        if not await is_chat_admin(bot, target_chat_id, callback.from_user.id):
+            await callback.answer("⛔ 仅群管理员可修改停用词", show_alert=True)
+            return
+        await stats_service.repo.remove_chat_stopword(target_chat_id, word)
+        words = sorted(await stats_service.repo.list_chat_stopwords(target_chat_id))
+        try:
+            await callback.message.edit_text(
+                f"🚫 <b>本群自定义词云停用词（共 {len(words)} 个）</b>\n"
+                f"已移除 <code>{word}</code>，继续点击可管理：",
+                parse_mode="HTML",
+                reply_markup=build_stopwords_keyboard(target_chat_id, words),
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer(f"已移除：{word}")
+
+    @router.callback_query(F.data.startswith("sw_add:"))
+    async def cb_stopword_add_prompt(
+        callback: CallbackQuery, bot: Bot, state: FSMContext
+    ) -> None:
+        if not callback.message or not callback.data or not callback.from_user:
+            await callback.answer()
+            return
+        target_chat_id = int(callback.data.split(":", 1)[1])
+        if not await is_chat_admin(bot, target_chat_id, callback.from_user.id):
+            await callback.answer("⛔ 仅群管理员可添加停用词", show_alert=True)
+            return
+        await state.set_state(StopwordAddState.waiting_words)
+        await state.update_data(
+            sw_target_chat_id=target_chat_id, sw_owner_id=callback.from_user.id
+        )
+        await callback.answer()
+        await callback.message.reply(
+            "请直接回复要屏蔽的词（支持空格或逗号分隔多个词，随时发 /cancel 取消）："
+        )
+
+    @router.message(StopwordAddState.waiting_words)
+    async def msg_stopword_add_receive(message: Message, state: FSMContext) -> None:
+        data = await state.get_data()
+        if message.from_user and data.get("sw_owner_id") != message.from_user.id:
+            return
+        target_chat_id = int(data["sw_target_chat_id"])
+        raw = (message.text or "").strip()
+        await state.clear()
+        if not raw or raw.startswith("/"):
+            await message.reply("已取消添加停用词。")
+            return
+        added_words = []
+        for token in raw.replace("，", " ").replace(",", " ").split():
+            w = token.strip()
+            if 1 <= len(w) <= 32:
+                if await stats_service.repo.add_chat_stopword(target_chat_id, w):
+                    added_words.append(w)
+        words = sorted(await stats_service.repo.list_chat_stopwords(target_chat_id))
+        await message.reply(
+            f"✅ 已添加 {len(added_words)} 个停用词（当前共 {len(words)} 个）：",
+            reply_markup=build_stopwords_keyboard(target_chat_id, words),
+        )
+
     @router.callback_query(F.data.startswith("wcs:"))
     async def cb_wc_schedule_set(callback: CallbackQuery, bot: Bot) -> None:
         if not callback.message or not callback.data or not callback.from_user:
             await callback.answer()
             return
-        chat = callback.message.chat
-        if not await is_chat_admin(bot, chat.id, callback.from_user.id):
+        parts = callback.data.split(":")
+        # 兼容新格式 wcs:<chat_id|cur>:<mode>:<hour>:<minute> 与旧格式 wcs:<mode>
+        if len(parts) == 5:
+            target_chat_id = (
+                callback.message.chat.id if parts[1] == "cur" else int(parts[1])
+            )
+            mode = parts[2]
+            hour = int(parts[3])
+            minute = int(parts[4])
+        else:
+            target_chat_id = callback.message.chat.id
+            mode = parts[1]
+            hour, minute = 22, 0
+
+        if not await is_chat_admin(bot, target_chat_id, callback.from_user.id):
             await callback.answer("⛔ 仅群管理员可修改定时播报设置", show_alert=True)
             return
-        mode = callback.data.split(":", 1)[1]
         if mode not in {"off", "daily", "weekly"}:
             await callback.answer("无效模式")
             return
         sched = await stats_service.repo.set_chat_schedule(
-            chat_id=chat.id,
+            chat_id=target_chat_id,
             schedule_type=mode,
-            hour=22,
-            minute=0,
+            hour=hour,
+            minute=minute,
             weekday=6,
             timezone=stats_service.default_timezone,
         )
         scheduler.sync_chat_wordcloud_job(sched)
         status_map = {
             "off": "已关闭",
-            "daily": "每日 22:00",
-            "weekly": "每周日 22:00",
+            "daily": f"每日 {hour:02d}:{minute:02d}",
+            "weekly": f"每周日 {hour:02d}:{minute:02d}",
         }
         try:
             await callback.message.edit_text(
@@ -352,7 +494,9 @@ def create_stats_router(
                 f"当前状态：<b>{status_map[mode]}</b>（时区：{sched.timezone}）\n"
                 f"设置已保存并生效 ✨",
                 parse_mode="HTML",
-                reply_markup=build_schedule_keyboard(mode),
+                reply_markup=build_schedule_keyboard(
+                    mode, hour, target_chat_id=target_chat_id
+                ),
             )
         except TelegramBadRequest:
             pass

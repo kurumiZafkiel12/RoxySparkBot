@@ -65,6 +65,9 @@ def create_collector_router(
         # 2. 群内普通文本消息统计（不存原文，仅聚合计数与词频）
         if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP} and message.text:
             try:
+                await stats_service.repo.upsert_chat_info(
+                    message.chat.id, message.chat.title or ""
+                )
                 await stats_service.record_text_message(
                     chat_id=message.chat.id,
                     user_id=message.from_user.id,

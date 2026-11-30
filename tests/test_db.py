@@ -58,3 +58,11 @@ async def test_lottery_repo_atomic_draw(lottery_repo: LotteryRepo):
 
     assert await lottery_repo.try_mark_drawn(lot.id) is True
     assert await lottery_repo.try_mark_drawn(lot.id) is False
+
+
+async def test_known_groups_upsert_and_list(stats_repo: StatsRepo):
+    await stats_repo.upsert_chat_info(-100555, "魔法大学交流群")
+    await stats_repo.upsert_chat_info(-100555, "魔法大学交流群·改")
+    await stats_repo.upsert_chat_info(12345, "私聊不应入群列表")
+    groups = await stats_repo.list_known_groups()
+    assert groups == [(-100555, "魔法大学交流群·改")]

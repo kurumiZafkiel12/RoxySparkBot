@@ -284,6 +284,42 @@ class StatsRepo:
             await self.db.conn.commit()
             return (cur.rowcount or 0) > 0
 
+    async def upsert_chat_info(self, chat_id: int, chat_title: str) -> None:
+        if chat_id >= 0:
+            return
+        async with self.db.write_lock:
+            await self.db.conn.execute(
+                """
+                INSERT INTO chat_settings (chat_id, chat_title, updated_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    chat_title = CASE
+                        WHEN excluded.chat_title != '' THEN excluded.chat_title
+                        ELSE chat_settings.chat_title
+                    END,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (chat_id, chat_title[:100]),
+            )
+            await self.db.conn.commit()
+
+    async def list_known_groups(self, limit: int = 30) -> list[tuple[int, str]]:
+        async with self.db.conn.execute(
+            """
+            SELECT chat_id, chat_title
+            FROM chat_settings
+            WHERE chat_id < 0
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            (int(r["chat_id"]), str(r["chat_title"] or f"群组 {r['chat_id']}"))
+            for r in rows
+        ]
+
     async def list_chat_stopwords(self, chat_id: int) -> set[str]:
         async with self.db.conn.execute(
             "SELECT word FROM chat_stopwords WHERE chat_id = ? ORDER BY word ASC",

@@ -8,6 +8,7 @@ import aiosqlite
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS chat_settings (
     chat_id INTEGER PRIMARY KEY,
+    chat_title TEXT NOT NULL DEFAULT '',
     timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
     wc_schedule_type TEXT NOT NULL DEFAULT 'off',
     wc_schedule_hour INTEGER NOT NULL DEFAULT 22,
@@ -135,6 +136,12 @@ class Database:
         if "roster_only" not in cols:
             await self.conn.execute(
                 "ALTER TABLE lotteries ADD COLUMN roster_only INTEGER NOT NULL DEFAULT 0;"
+            )
+        async with self.conn.execute("PRAGMA table_info(chat_settings);") as cur:
+            cs_cols = {str(r["name"]) for r in await cur.fetchall()}
+        if "chat_title" not in cs_cols:
+            await self.conn.execute(
+                "ALTER TABLE chat_settings ADD COLUMN chat_title TEXT NOT NULL DEFAULT '';"
             )
 
     async def close(self) -> None:
