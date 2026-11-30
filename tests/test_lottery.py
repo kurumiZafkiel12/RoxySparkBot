@@ -9,6 +9,7 @@ from bot.scheduler import SchedulerManager
 from bot.services.lottery_service import (
     ButtonRefreshThrottler,
     LotteryService,
+    format_draw_time,
     parse_draw_time,
     parse_roster_input,
 )
@@ -244,3 +245,17 @@ async def test_roster_only_lottery_flow(
     assert draw_res.total_participants == 10
     assert len(draw_res.winners) == 2
     assert all(100001 <= w.user_id <= 100010 for w in draw_res.winners)
+
+    # 验证私人抽奖卡片标题、时间格式化与中奖者 ID 展示
+    drawn_lot = await lottery_repo.get_lottery(lot.id)
+    assert drawn_lot is not None
+    card_html = lot_svc.format_card_html(drawn_lot, 10, winners=draw_res.winners)
+    assert "私人抽奖" in card_html
+    assert "2026-11-30 22:00" in card_html
+    assert f"<code>{draw_res.winners[0].user_id}</code>" in card_html
+
+    # 验证示例占位 ID 被拦截
+    bad_entries, bad_invalid = parse_roster_input("123456789 昵称\n234567890")
+    assert bad_entries == []
+    assert any("示例" in x for x in bad_invalid)
+    assert format_draw_time("2026-11-30T23:03:00+08:00") == "2026-11-30 23:03"
