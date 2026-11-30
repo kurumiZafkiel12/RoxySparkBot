@@ -77,6 +77,8 @@ case "${MODE}" in
       exit 1
     fi
     cd "${REPO_DIR}"
+    mkdir -p "${REPO_DIR}/data/cache/avatars"
+    chown -R 10001:10001 "${REPO_DIR}/data" 2>/dev/null || true
     echo "🚀 正在构建并启动 Docker 容器..."
     docker compose up -d --build
     echo ""
