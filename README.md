@@ -104,6 +104,21 @@ journalctl -u roxy-spark-bot -f
 
 ---
 
+## 一键安全升级（推荐）
+
+采用与 `RezeGuardBot` 一致的原子化安全升级流程（`flock` 防并发锁 + `.env` 与 SQLite WAL 在线热备份 + `SHA256SUMS` 校验 + 重建后核对 `running 0` 健康状态）：
+
+```bash
+# 一键升级到 GitHub main 最新版本
+cd /root/RoxySparkBot
+bash scripts/upgrade.sh
+
+# 或精准升级/回滚到指定提交 SHA
+bash scripts/upgrade.sh <7~40位提交SHA>
+```
+
+---
+
 ## 离线测试与视觉自测
 
 无需配置 `BOT_TOKEN`，本地即可直接运行全套单元测试与渲染样张脚本：
