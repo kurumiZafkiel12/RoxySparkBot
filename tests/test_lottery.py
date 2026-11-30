@@ -23,8 +23,8 @@ async def test_lottery_thresholds_and_dedup(
         await stats_svc.record_text_message(
             chat_id=-1001,
             user_id=101,
-            display_name="惠惠",
-            username="megumin",
+            display_name="洛琪希",
+            username="roxy",
             text=text,
             now=now,
         )

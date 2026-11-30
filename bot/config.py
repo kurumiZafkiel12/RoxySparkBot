@@ -31,7 +31,7 @@ class Config:
         if require_token and not token:
             raise ValueError("缺少环境变量 BOT_TOKEN，请检查 .env 或环境变量配置。")
 
-        db_raw = os.getenv("DB_PATH", "data/megumin.db").strip() or "data/megumin.db"
+        db_raw = os.getenv("DB_PATH", "data/roxyspark.db").strip() or "data/roxyspark.db"
         db_path = Path(db_raw)
         if not db_path.is_absolute():
             db_path = PROJECT_ROOT / db_path

@@ -122,12 +122,12 @@ async def run_bot() -> None:
 
     scheduler.start()
     restored = await scheduler.restore_all_jobs()
-    logger.info("MeguminFunBot 启动完成，恢复任务统计: %s", restored)
+    logger.info("RoxySparkBot 启动完成，恢复任务统计: %s", restored)
 
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
-        logger.info("正在优雅关闭 MeguminFunBot...")
+        logger.info("正在优雅关闭 RoxySparkBot...")
         throttler.cancel_all()
         scheduler.shutdown()
         render_pool.shutdown()

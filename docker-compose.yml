@@ -1,7 +1,7 @@
 services:
-  megumin-fun-bot:
+  roxy-spark-bot:
     build: .
-    container_name: megumin-fun-bot
+    container_name: roxy-spark-bot
     restart: unless-stopped
     env_file:
       - .env

@@ -34,7 +34,7 @@ async def test_stats_service_ranking_and_recent_window(stats_repo: StatsRepo):
         chat_id=-1009,
         user_id=1,
         display_name="惠惠",
-        username="megumin",
+        username="roxy",
         text="今天也要释放最强的爆裂魔法！",
         now=d1,
     )
@@ -42,7 +42,7 @@ async def test_stats_service_ranking_and_recent_window(stats_repo: StatsRepo):
         chat_id=-1009,
         user_id=1,
         display_name="惠惠",
-        username="megumin",
+        username="roxy",
         text="爆裂魔法天下第一，群友一起来玩",
         now=d2,
     )
@@ -94,7 +94,7 @@ async def test_per_chat_custom_stopwords(stats_repo: StatsRepo):
         chat_id=-2001,
         user_id=1,
         display_name="惠惠",
-        username="megumin",
+        username="roxy",
         text="每日签到 爆裂魔法",
         now=now,
     )

@@ -9,7 +9,7 @@ from bot.db import Database, LotteryRepo, StatsRepo
 
 @pytest.fixture
 async def db(tmp_path: Path):
-    database = Database(tmp_path / "test_megumin.db")
+    database = Database(tmp_path / "test_roxyspark.db")
     await database.connect()
     try:
         yield database

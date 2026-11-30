@@ -34,14 +34,14 @@ def main() -> None:
 
     # 1. 生成样张词云 sample_wordcloud.png
     sample_freqs = {
-        "爆裂魔法": 48,
+        "水王级魔法": 48,
         "群抽奖": 36,
         "贴纸": 32,
-        "惠惠": 29,
+        "洛琪希": 29,
         "Python": 25,
         "词云": 24,
         "Telegram": 22,
-        "红魔村": 19,
+        "魔法大学": 19,
         "活跃榜": 18,
         "摸鱼": 16,
         "宵夜": 15,
@@ -55,7 +55,7 @@ def main() -> None:
         "音乐": 7,
         "二次元": 6,
     }
-    wc_bytes = render_wordcloud_png(sample_freqs, fm, title="红魔村交流群 · 今日高频词云")
+    wc_bytes = render_wordcloud_png(sample_freqs, fm, title="魔法大学交流群 · 今日高频词云")
     wc_path = PROJECT_ROOT / "sample_wordcloud.png"
     wc_path.write_bytes(wc_bytes)
     with Image.open(io.BytesIO(wc_bytes)) as im:
@@ -65,20 +65,20 @@ def main() -> None:
     quote_items = [
         QuoteItem(
             user_id=10001,
-            display_name="惠惠 Megumin",
-            text="今天的群抽奖终于要开奖啦！🔥✨",
-            reply_author="佐藤和真",
+            display_name="洛琪希 Roxy",
+            text="今天的群抽奖终于要开奖啦！💧✨",
+            reply_author="鲁迪乌斯",
             reply_text="提醒一下大家，近 7 天发言满 5 条才能参与哦",
         ),
         QuoteItem(
             user_id=10001,
-            display_name="惠惠 Megumin",
-            text="Explosion！！中奖的欧皇记得出来请客 🎁🎉",
+            display_name="洛琪希 Roxy",
+            text="魔力汇聚！中奖的欧皇记得出来请客 🎁🎉",
             photo_bytes=_make_demo_photo(),
         ),
         QuoteItem(
             user_id=20002,
-            display_name="佐藤和真",
+            display_name="鲁迪乌斯",
             text="这气泡贴纸居然纯 Pillow 渲染出来的，内存还这么省 😂",
         ),
     ]

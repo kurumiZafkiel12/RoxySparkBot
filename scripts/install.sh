@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# MeguminFunBot 一键交互式配置与部署脚本（面向低内存 Linux VPS）
+# RoxySparkBot 一键交互式配置与部署脚本（面向低内存 Linux VPS）
 # 安全红线：严禁使用 pkill -f / killall，所有服务启停一律使用 docker compose 或精准 systemctl。
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${REPO_DIR}/.env"
-SERVICE_NAME="megumin-fun-bot"
+SERVICE_NAME="roxy-spark-bot"
 
 echo "========================================================"
-echo "  💥 MeguminFunBot 一键交互式配置与部署向导"
+echo "  ✨ RoxySparkBot 一键交互式配置与部署向导"
 echo "========================================================"
 echo "目录: ${REPO_DIR}"
 echo "提示: 请确保已在 @BotFather -> Bot Settings -> Group Privacy 选择 Turn off"
@@ -45,9 +45,9 @@ if [[ "${write_env}" == "true" ]]; then
   RENDER_CONCURRENCY="${RENDER_CONCURRENCY:-2}"
 
   cat > "${ENV_FILE}" <<EOF
-# 由 MeguminFunBot 交互式部署脚本生成（严禁提交到仓库）
+# 由 RoxySparkBot 交互式部署脚本生成（严禁提交到仓库）
 BOT_TOKEN=${BOT_TOKEN}
-DB_PATH=data/megumin.db
+DB_PATH=data/roxyspark.db
 AVATAR_CACHE_DIR=data/cache/avatars
 DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE}
 RENDER_CONCURRENCY=${RENDER_CONCURRENCY}
@@ -103,7 +103,7 @@ case "${MODE}" in
     RUN_USER="${SUDO_USER:-$(whoami)}"
     UNIT_PATH="/etc/systemd/system/${SERVICE_NAME}.service"
     UNIT_CONTENT="[Unit]
-Description=MeguminFunBot Telegram Bot
+Description=RoxySparkBot Telegram Bot
 After=network-online.target
 Wants=network-online.target
 

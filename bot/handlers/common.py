@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 HELP_TEXT = (
-    "💥 <b>MeguminFunBot · 群互动与活动工具</b>\n\n"
+    "✨ <b>RoxySparkBot · 群互动与活动工具</b>\n\n"
     "📊 <b>发言统计 & 词云</b>\n"
     "• <code>/rank</code> — 发言排行榜（支持切换 今日 / 本周 / 本月 / 总榜）\n"
     "• <code>/wc</code> 或 <code>/wordcloud</code> — 生成本群高频词云 + Top 10 热词\n"

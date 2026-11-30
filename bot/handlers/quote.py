@@ -156,7 +156,7 @@ def create_quote_router(
                 render_quote_sticker_webp, quote_items, font_manager
             )
             await message.reply_sticker(
-                sticker=BufferedInputFile(webp_bytes, filename="megumin_quote.webp")
+                sticker=BufferedInputFile(webp_bytes, filename="roxy_quote.webp")
             )
         except Exception as exc:
             logger.exception("生成 /q 贴纸失败: %s", exc)

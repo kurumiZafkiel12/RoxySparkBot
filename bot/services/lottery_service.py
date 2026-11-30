@@ -226,7 +226,7 @@ class LotteryService:
         }.get(lottery.status, lottery.status)
 
         lines = [
-            f"💥 <b>群抽奖 #{lottery.id}</b> · {status_badge}",
+            f"✨ <b>群抽奖 #{lottery.id}</b> · {status_badge}",
             f"🎁 <b>奖品</b>：{html.escape(lottery.prize_title)}",
         ]
         if lottery.prize_desc:
@@ -278,7 +278,7 @@ class LotteryService:
         total_participants: int,
     ) -> str:
         lines = [
-            f"💥 <b>Explosion！群抽奖 #{lottery.id} 开奖啦！</b>",
+            f"✨ <b>魔力汇聚！群抽奖 #{lottery.id} 开奖啦！</b>",
             f"🎁 <b>奖品</b>：{html.escape(lottery.prize_title)}",
             f"👥 <b>总参与人数</b>：{total_participants} 人",
             "",

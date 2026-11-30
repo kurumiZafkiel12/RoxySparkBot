@@ -1,4 +1,4 @@
-# MeguminFunBot
+# RoxySparkBot
 
 轻量级 Telegram **群互动与活动工具 Bot**（Python 3.11+ / `aiogram 3.x` / `aiosqlite` WAL / `APScheduler` / 纯 `Pillow` 渲染），面向 **1.9G 小内存 VPS** 设计，常驻内存可控，与安全群管机器人（如 `RezeGuardBot`）职责完全隔离。
 
@@ -40,8 +40,8 @@
 拉取仓库后直接运行交互式向导，按提示填入 `BOT_TOKEN`、时区并选择 **Docker Compose** 或 **systemd 后台服务**即可自动完成配置与启动：
 
 ```bash
-git clone https://github.com/kurumiZafkiel12/MeguminFunBot.git
-cd MeguminFunBot
+git clone https://github.com/kurumiZafkiel12/RoxySparkBot.git
+cd RoxySparkBot
 bash scripts/install.sh
 ```
 
@@ -69,20 +69,20 @@ cp .env.example .env
 # 编辑 .env 填入 BOT_TOKEN
 ```
 
-创建 `/etc/systemd/system/megumin-fun-bot.service`：
+创建 `/etc/systemd/system/roxy-spark-bot.service`：
 
 ```ini
 [Unit]
-Description=MeguminFunBot Telegram Bot
+Description=RoxySparkBot Telegram Bot
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/MeguminFunBot
-EnvironmentFile=/opt/MeguminFunBot/.env
+WorkingDirectory=/opt/RoxySparkBot
+EnvironmentFile=/opt/RoxySparkBot/.env
 Environment=MALLOC_ARENA_MAX=2
-ExecStart=/opt/MeguminFunBot/.venv/bin/python -m bot.main
+ExecStart=/opt/RoxySparkBot/.venv/bin/python -m bot.main
 Restart=on-failure
 RestartSec=5
 MemoryMax=256M
@@ -95,10 +95,10 @@ WantedBy=multi-user.target
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now megumin-fun-bot
-sudo systemctl status megumin-fun-bot
-sudo systemctl restart megumin-fun-bot
-journalctl -u megumin-fun-bot -f
+sudo systemctl enable --now roxy-spark-bot
+sudo systemctl status roxy-spark-bot
+sudo systemctl restart roxy-spark-bot
+journalctl -u roxy-spark-bot -f
 ```
 
 ---

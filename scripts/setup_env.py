@@ -23,9 +23,9 @@ def build_env_content(
     log_level: str = "INFO",
 ) -> str:
     return (
-        "# 由 MeguminFunBot 交互式向导自动生成（请勿提交到 Git 仓库）\n"
+        "# 由 RoxySparkBot 交互式向导自动生成（请勿提交到 Git 仓库）\n"
         f"BOT_TOKEN={bot_token.strip()}\n"
-        "DB_PATH=data/megumin.db\n"
+        "DB_PATH=data/roxyspark.db\n"
         "AVATAR_CACHE_DIR=data/cache/avatars\n"
         f"DEFAULT_TIMEZONE={default_timezone.strip() or 'Asia/Shanghai'}\n"
         f"RENDER_CONCURRENCY={max(1, min(4, int(render_concurrency)))}\n"
@@ -56,7 +56,7 @@ def prompt_with_default(label: str, default: str) -> str:
 def run_interactive_setup(env_path: Path | None = None) -> Path:
     target = env_path or (PROJECT_ROOT / ".env")
     print("=" * 56)
-    print("  MeguminFunBot 交互式配置向导")
+    print("  ✨ RoxySparkBot 交互式配置向导")
     print("=" * 56)
     print("提示：请先在 Telegram @BotFather 创建 Bot 获取 Token，")
     print("并在 Bot Settings -> Group Privacy 中选择 Turn off。\n")

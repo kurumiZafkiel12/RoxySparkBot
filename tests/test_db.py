@@ -14,8 +14,8 @@ async def test_stats_repo_record_and_query(stats_repo: StatsRepo):
     await stats_repo.record_message(
         chat_id=-1001,
         user_id=101,
-        display_name="惠惠",
-        username="megumin",
+        display_name="洛琪希",
+        username="roxy",
         stat_date="2026-11-30",
         words=["爆裂", "魔法", "爆裂"],
     )
@@ -49,8 +49,8 @@ async def test_lottery_repo_atomic_draw(lottery_repo: LotteryRepo):
         winner_count=1,
         draw_mode="manual",
     )
-    inserted1, total1 = await lottery_repo.add_participant(lot.id, 101, "惠惠", "megumin")
-    inserted2, total2 = await lottery_repo.add_participant(lot.id, 101, "惠惠", "megumin")
+    inserted1, total1 = await lottery_repo.add_participant(lot.id, 101, "洛琪希", "roxy")
+    inserted2, total2 = await lottery_repo.add_participant(lot.id, 101, "洛琪希", "roxy")
     assert inserted1 is True
     assert total1 == 1
     assert inserted2 is False

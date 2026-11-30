@@ -16,7 +16,7 @@ class RenderPool:
         self._semaphore = asyncio.Semaphore(self.concurrency)
         self._executor = ThreadPoolExecutor(
             max_workers=self.concurrency,
-            thread_name_prefix="megumin-render",
+            thread_name_prefix="roxy-render",
         )
 
     async def run(self, fn: Callable[..., T], *args, **kwargs) -> T:
