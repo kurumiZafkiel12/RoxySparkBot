@@ -11,15 +11,16 @@ REGULAR_FONT_CANDIDATES = [
     # 项目内可选字体
     str(PROJECT_ROOT / "assets" / "fonts" / "NotoSansSC-Regular.ttf"),
     str(PROJECT_ROOT / "assets" / "fonts" / "wqy-microhei.ttc"),
-    # Linux (Docker / Debian / Ubuntu)
-    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    # Linux (Docker / Debian / Ubuntu) — 优先思源黑体 Noto Sans CJK
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     # Windows
-    r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
     r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
     r"C:\Windows\Fonts\simhei.ttf",
     r"C:\Windows\Fonts\simsun.ttc",
     r"C:\Windows\Fonts\arial.ttf",
@@ -31,6 +32,8 @@ REGULAR_FONT_CANDIDATES = [
 BOLD_FONT_CANDIDATES = [
     str(PROJECT_ROOT / "assets" / "fonts" / "NotoSansSC-Bold.ttf"),
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     r"C:\Windows\Fonts\msyhbd.ttc",
     r"C:\Windows\Fonts\NotoSansSC-VF.ttf",

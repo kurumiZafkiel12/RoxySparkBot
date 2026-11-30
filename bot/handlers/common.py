@@ -34,8 +34,12 @@ async def _build_start_keyboard(
         rows.append(
             [
                 InlineKeyboardButton(
-                    text="➕ 添加到群组",
-                    url=f"https://t.me/{me.username}?startgroup=roxy_init",
+                    text="➕ 添加到群组并设为管理员",
+                    url=(
+                        f"https://t.me/{me.username}"
+                        "?startgroup=roxy_init"
+                        "&admin=manage_chat+delete_messages+pin_messages+invite_users"
+                    ),
                 )
             ]
         )

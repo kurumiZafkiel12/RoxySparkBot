@@ -3,23 +3,26 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from bot.render.fonts import FontManager
 
-# Telegram 深色主题配色
-BUBBLE_BG = (24, 37, 51, 255)  # #182533
-BUBBLE_BORDER = (38, 56, 74, 255)
-TEXT_COLOR = (238, 243, 248, 255)
-REPLY_BG = (31, 48, 66, 255)
-REPLY_TEXT_COLOR = (176, 194, 212, 255)
+# 高质感深色 QuotLy 风格配色
+BUBBLE_BG = (27, 23, 38, 248)        # #1B1726 深紫黑气泡
+BUBBLE_BORDER = (58, 50, 78, 200)    # 柔和微光描边
+SHADOW_COLOR = (0, 0, 0, 90)
+TEXT_COLOR = (244, 246, 250, 255)
+TITLE_PILL_BG = (52, 44, 72, 220)
+TITLE_TEXT_COLOR = (176, 166, 204, 255)
+REPLY_BG = (42, 36, 58, 230)
+REPLY_TEXT_COLOR = (196, 202, 218, 255)
 
 NAME_COLORS = [
     (255, 118, 117, 255),  # 红
     (255, 177, 66, 255),   # 橙
-    (177, 151, 252, 255),  # 紫
+    (186, 156, 255, 255),  # 紫
     (105, 219, 124, 255),  # 绿
-    (102, 217, 232, 255),  # 青
+    (90, 210, 244, 255),   # 青（类似图二）
     (116, 192, 252, 255),  # 蓝
     (247, 131, 172, 255),  # 粉
 ]
@@ -45,6 +48,7 @@ class QuoteItem:
     display_name: str
     text: str
     avatar_bytes: bytes | None = None
+    author_title: str = ""
     reply_author: str = ""
     reply_text: str = ""
     photo_bytes: bytes | None = None
@@ -61,7 +65,6 @@ def _is_emoji_char(ch: str) -> bool:
 
 
 def _split_runs(text: str) -> list[tuple[str, bool]]:
-    """将一行文本切分为 (片段, 是否为Emoji) 序列，便于独立使用 Emoji 字体渲染。"""
     if not text:
         return []
     runs: list[tuple[str, bool]] = []
@@ -80,7 +83,9 @@ def _split_runs(text: str) -> list[tuple[str, bool]]:
     return runs
 
 
-def _char_width(ch: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, emoji_size: int) -> float:
+def _char_width(
+    ch: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, emoji_size: int
+) -> float:
     if _is_emoji_char(ch):
         if ord(ch) in (0x200D, 0xFE0F):
             return 0.0
@@ -89,7 +94,7 @@ def _char_width(ch: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, emo
         return float(font.getlength(ch))
     except Exception:
         bbox = font.getbbox(ch)
-        return float(bbox[2] - bbox[0]) if bbox else 12.0
+        return float(bbox[2] - bbox[0]) if bbox else 24.0
 
 
 def _wrap_text(
@@ -149,11 +154,10 @@ def _draw_mixed_line(
                 if ord(ch) in (0x200D, 0xFE0F):
                     continue
                 try:
-                    # 独立小画布渲染彩色 Emoji 后等比缩放，兼容位图彩色字体（NotoColorEmoji）
                     ebbox = emoji_font.getbbox(ch)
                     ew = max(1, (ebbox[2] - ebbox[0]) if ebbox else target_emoji_px)
                     eh = max(1, (ebbox[3] - ebbox[1]) if ebbox else target_emoji_px)
-                    pad = 8
+                    pad = 12
                     tmp = Image.new("RGBA", (ew + pad * 2, eh + pad * 2), (0, 0, 0, 0))
                     tdraw = ImageDraw.Draw(tmp)
                     ox = pad - (ebbox[0] if ebbox else 0)
@@ -169,7 +173,7 @@ def _draw_mixed_line(
                             (target_emoji_px, target_emoji_px),
                             Image.Resampling.LANCZOS,
                         )
-                        gy = int(y + max(0, (target_emoji_px - glyph.height) // 2))
+                        gy = int(y + max(0, (target_emoji_px - glyph.height) // 2) + 2)
                         canvas.alpha_composite(glyph, (int(x), gy))
                         glyph.close()
                     tmp.close()
@@ -188,14 +192,16 @@ def _make_avatar(
     size: int,
     font_manager: FontManager,
 ) -> Image.Image:
-    mask = Image.new("L", (size, size), 0)
-    mdraw = ImageDraw.Draw(mask)
-    mdraw.ellipse((0, 0, size - 1, size - 1), fill=255)
+    # 2x 超采样遮罩保证圆形边缘丝滑无锯齿
+    hi = size * 2
+    mask_hi = Image.new("L", (hi, hi), 0)
+    ImageDraw.Draw(mask_hi).ellipse((0, 0, hi - 1, hi - 1), fill=255)
+    mask = mask_hi.resize((size, size), Image.Resampling.LANCZOS)
+    mask_hi.close()
 
     if avatar_bytes:
         try:
             src = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
-            # 居中裁剪正方形
             side = min(src.width, src.height)
             left = (src.width - side) // 2
             top = (src.height - side) // 2
@@ -211,12 +217,14 @@ def _make_avatar(
         except Exception:
             pass
 
-    # 无头像时按 Telegram 规则生成彩色首字母头像
     bg_color = AVATAR_COLORS[abs(user_id) % len(AVATAR_COLORS)]
     avatar = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    adraw = ImageDraw.Draw(avatar)
-    adraw.ellipse((0, 0, size - 1, size - 1), fill=bg_color)
+    solid = Image.new("RGBA", (size, size), bg_color)
+    avatar.paste(solid, (0, 0), mask)
+    solid.close()
+    mask.close()
 
+    adraw = ImageDraw.Draw(avatar)
     initial = (display_name.strip()[:1] or "?").upper()
     font = font_manager.get_bold(int(size * 0.48))
     bbox = adraw.textbbox((0, 0), initial, font=font)
@@ -224,16 +232,16 @@ def _make_avatar(
     tx = (size - tw) // 2 - bbox[0]
     ty = (size - th) // 2 - bbox[1]
     adraw.text((tx, ty), initial, font=font, fill=(255, 255, 255, 255))
-    mask.close()
     return avatar
 
 
-def _prepare_embedded_photo(photo_bytes: bytes, max_w: int, max_h: int) -> Image.Image | None:
+def _prepare_embedded_photo(
+    photo_bytes: bytes, max_w: int, max_h: int
+) -> Image.Image | None:
     try:
         img = Image.open(io.BytesIO(photo_bytes)).convert("RGBA")
         img.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
-        # 圆角裁剪
-        radius = 12
+        radius = 24
         mask = Image.new("L", img.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle(
             (0, 0, img.width - 1, img.height - 1), radius=radius, fill=255
@@ -247,8 +255,58 @@ def _prepare_embedded_photo(photo_bytes: bytes, max_w: int, max_h: int) -> Image
         return None
 
 
+def _draw_bubble_with_tail(
+    canvas: Image.Image,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    radius: int,
+) -> None:
+    """绘制带柔和阴影与 Telegram 经典左下小尾巴的圆角气泡（2x 超采样画布）。"""
+    tail_w = 22
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    ldraw = ImageDraw.Draw(layer)
+
+    # 1. 气泡主体圆角矩形
+    ldraw.rounded_rectangle(
+        (x, y, x + w, y + h),
+        radius=radius,
+        fill=BUBBLE_BG,
+    )
+    # 2. 左下角原生风格小尾巴（无缝衔接气泡底部圆角）
+    tail_poly = [
+        (x - tail_w, y + h),
+        (x + radius, y + h),
+        (x + radius, y + h - radius),
+        (x, y + h - radius),
+        (x, y + h - 14),
+    ]
+    ldraw.polygon(tail_poly, fill=BUBBLE_BG)
+
+    # 用平滑反弧在尾巴外侧挖出 Telegram 原生弧线
+    cut = Image.new("L", canvas.size, 255)
+    cdraw = ImageDraw.Draw(cut)
+    cdraw.ellipse((x - tail_w * 2 - 4, y + h - 58, x, y + h - 2), fill=0)
+    alpha = layer.getchannel("A")
+    combined_alpha = Image.composite(alpha, Image.new("L", canvas.size, 0), cut)
+    layer.putalpha(combined_alpha)
+    cut.close()
+
+    # 3. 柔和投影
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    shadow_alpha = combined_alpha.point(lambda p: min(p, SHADOW_COLOR[3]))
+    shadow.paste(SHADOW_COLOR, (0, 6), shadow_alpha)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=8))
+    canvas.alpha_composite(shadow)
+    shadow.close()
+
+    # 4. 叠放气泡本体（不再画切断尾巴的边框线）
+    canvas.alpha_composite(layer)
+    layer.close()
+
+
 def _group_consecutive(items: list[QuoteItem]) -> list[list[QuoteItem]]:
-    """同一用户连续发言自动合并到同一气泡组，不同用户分开显示头像。"""
     groups: list[list[QuoteItem]] = []
     for item in items:
         if groups and groups[-1][0].user_id == item.user_id:
@@ -262,44 +320,60 @@ def render_quote_sticker_webp(
     items: list[QuoteItem],
     font_manager: FontManager,
 ) -> bytes:
-    """使用纯 Pillow 渲染深色 Telegram 气泡贴纸，输出 512px 透明背景 WebP。"""
+    """
+    2x 超采样 + 紧致裁剪纯 Pillow Telegram 贴纸渲染器：
+    - 彻底消除短消息右侧留白过大导致的发小发糊问题
+    - 带 Telegram 经典左下小尾巴、柔和阴影、群头衔胶囊徽章与彩色 Emoji
+    - 严格输出单边 512px、另一边 <= 512px、透明背景 WebP
+    """
     if not items:
         raise ValueError("消息列表为空，无法生成贴纸。")
 
-    # 基础排版尺寸（按 512px 宽设计，高清清晰且零冗余缩放）
-    canvas_w = TARGET_STICKER_SIZE
-    outer_pad = 12
-    avatar_size = 54
-    avatar_gap = 12
-    bubble_x = outer_pad + avatar_size + avatar_gap
-    max_bubble_w = canvas_w - bubble_x - outer_pad
-    pad_x = 16
-    pad_y = 14
+    # 全部参数按 2x 超采样高清分辨率设计
+    outer_pad_x = 20
+    outer_pad_y = 20
+    avatar_size = 112
+    avatar_gap = 26
+    bubble_x = outer_pad_x + avatar_size + avatar_gap
+    max_bubble_w = 820
+    min_bubble_w = 340
+    pad_x = 38
+    pad_y = 28
+    radius = 42
     max_content_w = max_bubble_w - pad_x * 2
 
-    name_font = font_manager.get_bold(19)
-    text_font = font_manager.get_regular(20)
-    reply_name_font = font_manager.get_bold(15)
-    reply_text_font = font_manager.get_regular(15)
-    emoji_font = font_manager.get_emoji(22)
+    name_font = font_manager.get_bold(38)
+    title_font = font_manager.get_regular(28)
+    text_font = font_manager.get_regular(46)
+    reply_name_font = font_manager.get_bold(30)
+    reply_text_font = font_manager.get_regular(30)
+    emoji_font = font_manager.get_emoji(50)
 
-    line_h = 28
-    name_h = 25
-    reply_h = 44
-    group_gap = 10
-    inner_msg_gap = 10
+    line_h = 62
+    name_h = 48
+    reply_h = 88
+    group_gap = 22
+    inner_msg_gap = 18
 
     groups = _group_consecutive(items[:5])
 
-    # 第一遍：预先计算每个气泡组的内容布局与高度
     layouts = []
-    total_h = outer_pad * 2 + group_gap * max(0, len(groups) - 1)
+    max_used_bubble_w = min_bubble_w
+    total_h = outer_pad_y * 2 + group_gap * max(0, len(groups) - 1)
 
     for grp in groups:
         first = grp[0]
         name_text = (first.display_name or f"User {first.user_id}")[:32]
-        content_w = _measure_line_width(name_text, name_font, 19)
-        content_h = name_h + 6
+        title_text = (first.author_title or "").strip()[:18]
+
+        name_w = _measure_line_width(name_text, name_font, 38)
+        title_pill_w = 0
+        if title_text:
+            title_pill_w = int(_measure_line_width(title_text, title_font, 28)) + 32
+        header_w = name_w + (title_pill_w + 18 if title_pill_w else 0)
+
+        content_w = min(max_content_w, header_w)
+        content_h = name_h + 14
 
         rendered_msgs = []
         for idx, msg in enumerate(grp):
@@ -312,25 +386,30 @@ def render_quote_sticker_webp(
             if len(reply_preview_s) > MAX_REPLY_CHARS:
                 reply_preview_s = reply_preview_s[:MAX_REPLY_CHARS] + "…"
             if has_reply:
-                rw = max(
-                    _measure_line_width(reply_author_s, reply_name_font, 15),
-                    _measure_line_width(reply_preview_s, reply_text_font, 15),
-                ) + 22
+                rw = (
+                    max(
+                        _measure_line_width(reply_author_s, reply_name_font, 30),
+                        _measure_line_width(reply_preview_s, reply_text_font, 30),
+                    )
+                    + 44
+                )
                 content_w = max(content_w, min(max_content_w, rw))
-                content_h += reply_h + 6
+                content_h += reply_h + 14
 
             photo_img = None
             if msg.photo_bytes:
                 photo_img = _prepare_embedded_photo(
-                    msg.photo_bytes, max_w=max_content_w, max_h=200
+                    msg.photo_bytes, max_w=max_content_w, max_h=380
                 )
                 if photo_img:
                     content_w = max(content_w, photo_img.width)
-                    content_h += photo_img.height + 8
+                    content_h += photo_img.height + 16
 
-            wrapped_lines = _wrap_text(msg.text, text_font, max_content_w, emoji_size=21)
+            wrapped_lines = _wrap_text(
+                msg.text, text_font, max_content_w, emoji_size=48
+            )
             for ln in wrapped_lines:
-                content_w = max(content_w, _measure_line_width(ln, text_font, 21))
+                content_w = max(content_w, _measure_line_width(ln, text_font, 48))
             if wrapped_lines:
                 content_h += len(wrapped_lines) * line_h
 
@@ -344,12 +423,16 @@ def render_quote_sticker_webp(
                 }
             )
 
-        bubble_w = int(min(max_bubble_w, max(140, content_w + pad_x * 2)))
-        bubble_h = int(max(avatar_size, content_h + pad_y * 2))
+        bubble_w = int(min(max_bubble_w, max(min_bubble_w, content_w + pad_x * 2)))
+        bubble_h = int(max(avatar_size + 16, content_h + pad_y * 2))
+        max_used_bubble_w = max(max_used_bubble_w, bubble_w)
         layouts.append(
             {
                 "first": first,
                 "name_text": name_text,
+                "name_w": name_w,
+                "title_text": title_text,
+                "title_pill_w": title_pill_w,
                 "bubble_w": bubble_w,
                 "bubble_h": bubble_h,
                 "msgs": rendered_msgs,
@@ -357,10 +440,13 @@ def render_quote_sticker_webp(
         )
         total_h += bubble_h
 
-    # 第二遍：透明 RGBA 画布绘制
-    canvas = Image.new("RGBA", (canvas_w, total_h), (0, 0, 0, 0))
+    # 紧致裁剪画布宽度：不再在右侧留大块透明空白！
+    canvas_w = bubble_x + max_used_bubble_w + outer_pad_x
+    canvas_h = total_h + 12  # 给底部阴影留一点余量
+
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
-    cur_y = outer_pad
+    cur_y = outer_pad_y
 
     for lay in layouts:
         first: QuoteItem = lay["first"]
@@ -368,22 +454,20 @@ def render_quote_sticker_webp(
         bh: int = lay["bubble_h"]
         name_color = NAME_COLORS[abs(first.user_id) % len(NAME_COLORS)]
 
-        # 头像贴在气泡左下对齐（更符合 Telegram 视觉习惯）
+        # 头像贴气泡左下对齐
         avatar_img = _make_avatar(
-            first.user_id, first.display_name, first.avatar_bytes, avatar_size, font_manager
+            first.user_id,
+            first.display_name,
+            first.avatar_bytes,
+            avatar_size,
+            font_manager,
         )
         avatar_y = cur_y + bh - avatar_size
-        canvas.alpha_composite(avatar_img, (outer_pad, avatar_y))
+        canvas.alpha_composite(avatar_img, (outer_pad_x, avatar_y))
         avatar_img.close()
 
-        # 绘制圆角气泡
-        draw.rounded_rectangle(
-            (bubble_x, cur_y, bubble_x + bw, cur_y + bh),
-            radius=18,
-            fill=BUBBLE_BG,
-            outline=BUBBLE_BORDER,
-            width=1,
-        )
+        # 绘制带小尾巴和投影的气泡
+        _draw_bubble_with_tail(canvas, bubble_x, cur_y, bw, bh, radius)
 
         inner_x = bubble_x + pad_x
         inner_y = cur_y + pad_y
@@ -397,9 +481,30 @@ def render_quote_sticker_webp(
             name_font,
             emoji_font,
             name_color,
-            target_emoji_px=19,
+            target_emoji_px=38,
         )
-        inner_y += name_h + 6
+
+        # 群管理员自定义头衔胶囊（如 狂三（大号））
+        if lay["title_text"]:
+            pill_x = int(inner_x + lay["name_w"] + 16)
+            pill_w = lay["title_pill_w"]
+            max_pill_right = bubble_x + bw - pad_x
+            if pill_x + pill_w <= max_pill_right + 8:
+                pill_y = inner_y + 4
+                pill_h = 40
+                draw.rounded_rectangle(
+                    (pill_x, pill_y, pill_x + pill_w, pill_y + pill_h),
+                    radius=16,
+                    fill=TITLE_PILL_BG,
+                )
+                draw.text(
+                    (pill_x + 16, pill_y + 3),
+                    lay["title_text"],
+                    font=title_font,
+                    fill=TITLE_TEXT_COLOR,
+                )
+
+        inner_y += name_h + 14
 
         for idx, msg_lay in enumerate(lay["msgs"]):
             if idx > 0:
@@ -409,45 +514,44 @@ def render_quote_sticker_webp(
                 r_w = bw - pad_x * 2
                 draw.rounded_rectangle(
                     (inner_x, inner_y, inner_x + r_w, inner_y + reply_h),
-                    radius=8,
+                    radius=16,
                     fill=REPLY_BG,
                 )
                 draw.rounded_rectangle(
-                    (inner_x, inner_y, inner_x + 4, inner_y + reply_h),
-                    radius=2,
+                    (inner_x, inner_y, inner_x + 8, inner_y + reply_h),
+                    radius=4,
                     fill=name_color,
                 )
                 _draw_mixed_line(
                     canvas,
                     draw,
-                    (inner_x + 12, inner_y + 4),
+                    (inner_x + 22, inner_y + 8),
                     msg_lay["reply_author"],
                     reply_name_font,
                     emoji_font,
                     name_color,
-                    target_emoji_px=15,
+                    target_emoji_px=30,
                 )
-                # 裁剪超出宽度的回复预览
                 r_lines = _wrap_text(
-                    msg_lay["reply_text"], reply_text_font, r_w - 20, emoji_size=15
+                    msg_lay["reply_text"], reply_text_font, r_w - 36, emoji_size=30
                 )
                 preview_line = r_lines[0] if r_lines else ""
                 _draw_mixed_line(
                     canvas,
                     draw,
-                    (inner_x + 12, inner_y + 23),
+                    (inner_x + 22, inner_y + 46),
                     preview_line,
                     reply_text_font,
                     emoji_font,
                     REPLY_TEXT_COLOR,
-                    target_emoji_px=15,
+                    target_emoji_px=30,
                 )
-                inner_y += reply_h + 6
+                inner_y += reply_h + 14
 
             if msg_lay["photo"] is not None:
                 p_img: Image.Image = msg_lay["photo"]
                 canvas.alpha_composite(p_img, (inner_x, inner_y))
-                inner_y += p_img.height + 8
+                inner_y += p_img.height + 16
                 p_img.close()
 
             for ln in msg_lay["lines"]:
@@ -459,29 +563,38 @@ def render_quote_sticker_webp(
                     text_font,
                     emoji_font,
                     TEXT_COLOR,
-                    target_emoji_px=21,
+                    target_emoji_px=48,
                 )
                 inner_y += line_h
 
         cur_y += bh + group_gap
 
-    # 严格遵守 Telegram 静态贴纸规格：单边 512px，另一边 <= 512px
-    if canvas.height > TARGET_STICKER_SIZE:
-        scale = TARGET_STICKER_SIZE / canvas.height
-        new_w = max(1, int(round(canvas.width * scale)))
-        resized = canvas.resize((new_w, TARGET_STICKER_SIZE), Image.Resampling.LANCZOS)
-        canvas.close()
-        canvas = resized
+    # 2x 超采样高精度缩放至 Telegram 静态贴纸规格（最长边精确 512px）
+    scale = TARGET_STICKER_SIZE / max(canvas.width, canvas.height)
+    final_w = max(1, int(round(canvas.width * scale)))
+    final_h = max(1, int(round(canvas.height * scale)))
+    if final_w > TARGET_STICKER_SIZE:
+        final_w = TARGET_STICKER_SIZE
+    if final_h > TARGET_STICKER_SIZE:
+        final_h = TARGET_STICKER_SIZE
+    # 确保最长边精确等于 512
+    if max(final_w, final_h) != TARGET_STICKER_SIZE:
+        if final_w >= final_h:
+            final_w = TARGET_STICKER_SIZE
+        else:
+            final_h = TARGET_STICKER_SIZE
 
-    # 导出透明背景 WebP（控制体积 <= 512KB）
-    for quality in (90, 80, 68):
+    final_img = canvas.resize((final_w, final_h), Image.Resampling.LANCZOS)
+    canvas.close()
+
+    for quality in (92, 84, 72):
         buf = io.BytesIO()
-        canvas.save(buf, format="WEBP", quality=quality, method=4)
+        final_img.save(buf, format="WEBP", quality=quality, method=5)
         data = buf.getvalue()
         buf.close()
-        if len(data) <= 512 * 1024 or quality == 68:
-            canvas.close()
+        if len(data) <= 512 * 1024 or quality == 72:
+            final_img.close()
             return data
 
-    canvas.close()
+    final_img.close()
     return b""

@@ -4,6 +4,7 @@ import io
 import logging
 
 from aiogram import Bot, Router
+from aiogram.enums import ChatType
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, Message
 
@@ -57,6 +58,18 @@ def _extract_sender_info(msg: Message) -> tuple[int, str]:
     return 0, "匿名群友"
 
 
+async def _get_author_custom_title(
+    bot: Bot, chat_id: int, chat_type: str, user_id: int
+) -> str:
+    if chat_type not in {ChatType.GROUP, ChatType.SUPERGROUP} or user_id <= 0:
+        return ""
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+        return str(getattr(member, "custom_title", "") or "").strip()
+    except Exception:
+        return ""
+
+
 async def _download_photo_if_small(bot: Bot, file_id: str | None) -> bytes | None:
     if not file_id:
         return None
@@ -101,10 +114,14 @@ def create_quote_router(
 
         if seq:
             avatar_map: dict[int, bytes | None] = {}
+            title_map: dict[int, str] = {}
             for idx, bmsg in enumerate(seq):
                 if bmsg.user_id not in avatar_map:
                     avatar_map[bmsg.user_id] = await avatar_cache.get_avatar_bytes(
                         bot, bmsg.user_id
+                    )
+                    title_map[bmsg.user_id] = await _get_author_custom_title(
+                        bot, message.chat.id, message.chat.type, bmsg.user_id
                     )
                 photo_bytes = await _download_photo_if_small(bot, bmsg.photo_file_id)
                 use_reply = include_reply and idx == 0
@@ -114,6 +131,7 @@ def create_quote_router(
                         display_name=bmsg.display_name,
                         text=bmsg.text,
                         avatar_bytes=avatar_map[bmsg.user_id],
+                        author_title=title_map[bmsg.user_id],
                         reply_author=bmsg.reply_author if use_reply else "",
                         reply_text=bmsg.reply_text if use_reply else "",
                         photo_bytes=photo_bytes,
@@ -138,6 +156,9 @@ def create_quote_router(
                 )[:MAX_REPLY_PREVIEW_LEN]
 
             avatar_bytes = await avatar_cache.get_avatar_bytes(bot, uid) if uid > 0 else None
+            author_title = await _get_author_custom_title(
+                bot, message.chat.id, message.chat.type, uid
+            )
             photo_bytes = await _download_photo_if_small(bot, photo_id)
             quote_items.append(
                 QuoteItem(
@@ -145,6 +166,7 @@ def create_quote_router(
                     display_name=name,
                     text=raw_text[:MAX_QUOTE_TEXT_LEN],
                     avatar_bytes=avatar_bytes,
+                    author_title=author_title,
                     reply_author=reply_author,
                     reply_text=reply_text,
                     photo_bytes=photo_bytes,

@@ -52,11 +52,11 @@ class AvatarCache:
             photos = await bot.get_user_profile_photos(user_id, limit=1)
             if not photos.photos:
                 return None
-            # 选小图即可，头像渲染仅需 ~64-128px，极省带宽与内存
+            # 选 >= 320px 的清晰头像（2x 超采样裁剪后边缘极锐利）
             sizes = photos.photos[0]
-            chosen = sizes[0]
+            chosen = sizes[-1]
             for s in sizes:
-                if s.width >= 160:
+                if s.width >= 320:
                     chosen = s
                     break
             buf = io.BytesIO()
