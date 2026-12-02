@@ -38,12 +38,16 @@ def test_scoped_bot_commands_have_no_duplicates():
     assert "rank" not in private_cmds
     assert "wc" not in private_cmds
     assert "lottery_roster" not in private_cmds
-    assert {"menu", "lottery", "q", "cancel", "help"} == set(private_cmds)
+    assert {"menu", "lottery", "fortune", "q", "version", "cancel", "help"} == set(
+        private_cmds
+    )
 
     # 群组不应出现重复的 /start 或冗余命令
     assert "start" not in group_cmds
     assert "lottery_roster" not in group_cmds
-    assert {"menu", "rank", "wc", "lottery", "q", "help"} == set(group_cmds)
+    assert {"menu", "rank", "wc", "fortune", "lottery", "q", "version", "help"} == set(
+        group_cmds
+    )
 
 
 async def test_home_keyboards_have_no_duplicate_buttons():
@@ -52,17 +56,21 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     grp_kb = await build_group_home_keyboard(bot, -100123456)
     grp_buttons = [btn for row in grp_kb.inline_keyboard for btn in row]
     grp_callbacks = [btn.callback_data for btn in grp_buttons]
-    assert len(grp_buttons) == 6
+    assert len(grp_buttons) == 8
     assert len(grp_callbacks) == len(set(grp_callbacks))
     assert all(btn.url is None for btn in grp_buttons)
     assert "menu:grp_lottery" in grp_callbacks
+    assert "menu:fortune" in grp_callbacks
+    assert "menu:version" in grp_callbacks
 
     pm_kb = await build_private_home_keyboard(bot)
     pm_buttons = [btn for row in pm_kb.inline_keyboard for btn in row]
     pm_keys = [btn.callback_data or btn.url for btn in pm_buttons]
-    assert len(pm_buttons) == 5
+    assert len(pm_buttons) == 7
     assert len(pm_keys) == len(set(pm_keys))
     assert "menu:pm_lottery" in pm_keys
+    assert "menu:fortune" in pm_keys
+    assert "menu:version" in pm_keys
 
     hub_kb = build_private_lottery_hub_keyboard()
     hub_callbacks = [

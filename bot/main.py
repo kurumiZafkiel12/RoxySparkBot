@@ -38,7 +38,9 @@ def build_private_commands() -> list[BotCommand]:
     return [
         BotCommand(command="menu", description="打开控制台主菜单"),
         BotCommand(command="lottery", description="发起抽奖或管理进行中的抽奖"),
+        BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="q", description="回复消息一键生成贴纸"),
+        BotCommand(command="version", description="查看当前版本号与更新日志"),
         BotCommand(command="cancel", description="取消当前进行中的向导"),
         BotCommand(command="help", description="查看功能与指令速查"),
     ]
@@ -49,9 +51,11 @@ def build_group_commands() -> list[BotCommand]:
     return [
         BotCommand(command="menu", description="打开本群互动面板"),
         BotCommand(command="rank", description="查看本群发言排行榜"),
-        BotCommand(command="wc", description="生成本群高频词云"),
+        BotCommand(command="wc", description="生成本群高频词云与活跃榜"),
+        BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="lottery", description="群抽奖管理与发起"),
         BotCommand(command="q", description="回复消息一键生成贴纸"),
+        BotCommand(command="version", description="查看当前版本号与更新日志"),
         BotCommand(command="help", description="查看功能与指令速查"),
     ]
 

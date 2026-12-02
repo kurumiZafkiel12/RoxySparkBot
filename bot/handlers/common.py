@@ -34,46 +34,52 @@ from bot.handlers.stats import (
     is_chat_admin,
 )
 from bot.render import FontManager, RenderPool, render_wordcloud_png
+from bot.services.fortune_service import format_fortune_html, generate_daily_fortune
 from bot.services.lottery_service import LotteryService
 from bot.services.stats_service import StatsService
+from bot.version import __version__, format_version_html
 
 if TYPE_CHECKING:
     from bot.scheduler.jobs import SchedulerManager
 
 PRIVATE_HOME_TEXT = (
-    "✨ <b>RoxySparkBot · 群互动与活动控制台</b>\n\n"
+    f"✨ <b>RoxySparkBot v{__version__} · 群互动与活动控制台</b>\n\n"
     "点击下方按钮直接操作，无需背指令 👇\n\n"
     "• <b>发起抽奖</b>：创建常规群抽奖或指定 TG ID 名单定时抽奖\n"
     "• <b>管理我的群组</b>：在私聊中查看群排行、词云、发抽奖、改定时播报\n"
-    "• <b>一键贴纸</b>：回复消息发 <code>/q</code>（支持 <code>/q 2~5</code>、<code>/q r</code>）\n\n"
+    "• <b>娱乐互动</b>：回复消息发 <code>/q</code> 生成贴纸，发 <code>/fortune</code> 测今日运势\n\n"
     "🔒 <i>隐私说明：仅统计发言计数与聚合词频，不持久化聊天原文。</i>"
 )
 
 GROUP_HOME_TEXT = (
-    "✨ <b>RoxySparkBot · 群互动控制面板</b>\n\n"
+    f"✨ <b>RoxySparkBot v{__version__} · 群互动控制面板</b>\n\n"
     "点击下方按钮即可直接使用本群各项互动功能 👇"
 )
 
 PRIVATE_HELP_TEXT = (
-    "📖 <b>RoxySparkBot 指令速查（私聊）</b>\n\n"
+    f"📖 <b>RoxySparkBot v{__version__} 指令速查（私聊）</b>\n\n"
     "• <code>/menu</code> — 打开控制台主菜单\n"
     "• <code>/lottery</code> — 发起常规群抽奖或指定名单定时抽奖\n"
     "• <code>/lottery_roster</code> — 直接进入指定 TG ID 名单抽奖\n"
+    "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
     "• <code>/q</code> — 回复任意消息一键生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
+    "• <code>/version</code> — 查看当前版本号与最近更新内容\n"
     "• <code>/cancel</code> — 取消当前进行中的向导流程\n\n"
     "💡 群排行、词云、停用词与定时播报可通过主菜单「🏘 管理我的群组」或在群内使用 <code>/menu</code> 操作。"
 )
 
 GROUP_HELP_TEXT = (
-    "📖 <b>RoxySparkBot 指令速查（群组）</b>\n\n"
+    f"📖 <b>RoxySparkBot v{__version__} 指令速查（群组）</b>\n\n"
     "<b>常用互动</b>\n"
     "• <code>/menu</code> — 打开本群按钮控制面板\n"
     "• <code>/rank</code> — 查看本群发言排行榜（今日/本周/本月/总榜）\n"
-    "• <code>/wc</code> — 生成本群高频词云与 Top 10 热词\n"
-    "• <code>/q</code> — 回复消息生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n\n"
+    "• <code>/wc</code> — 生成本群圆形高频词云与活跃榜\n"
+    "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
+    "• <code>/q</code> — 回复消息生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
+    "• <code>/version</code> — 查看当前版本号与最近更新内容\n\n"
     "<b>管理员指令</b>\n"
     "• <code>/lottery</code> — 管理或发起本群抽奖 / 指定名单抽奖\n"
-    "• <code>/wc_schedule</code> — 配置定时发言榜与词云播报\n"
+    "• <code>/wc_schedule</code> — 配置定时词云与活跃榜播报（支持多档间隔与时间点）\n"
     "• <code>/wc_stopword</code> — 管理本群自定义词云停用词"
 )
 
@@ -118,7 +124,17 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
                 text="🏘 管理我的群组", callback_data="menu:my_groups"
             ),
             InlineKeyboardButton(
+                text="🔮 今日运势", callback_data="menu:fortune"
+            ),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
                 text="💬 /q 贴纸用法", callback_data="menu:quote_help"
+            ),
+            InlineKeyboardButton(
+                text="📦 版本更新", callback_data="menu:version"
             ),
         ]
     )
@@ -136,11 +152,15 @@ async def build_group_home_keyboard(
         ],
         [
             InlineKeyboardButton(text="🎰 群抽奖", callback_data="menu:grp_lottery"),
-            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
+            InlineKeyboardButton(text="🔮 今日运势", callback_data="menu:fortune"),
         ],
         [
             InlineKeyboardButton(text="⏰ 定时播报", callback_data="menu:grp_sched"),
             InlineKeyboardButton(text="🚫 停用词", callback_data="menu:grp_sw"),
+        ],
+        [
+            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
+            InlineKeyboardButton(text="📦 版本更新", callback_data="menu:version"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -212,6 +232,54 @@ def create_common_router(
             ]
         )
         await message.reply(text, parse_mode="HTML", reply_markup=kb)
+
+    @router.message(Command("version"))
+    async def cmd_version(message: Message) -> None:
+        await message.reply(format_version_html(), parse_mode="HTML")
+
+    @router.message(Command("fortune"))
+    async def cmd_fortune(message: Message) -> None:
+        if not message.from_user:
+            return
+        res = generate_daily_fortune(
+            message.from_user.id, tz_name=stats_service.default_timezone
+        )
+        await message.reply(
+            format_fortune_html(message.from_user.full_name, res),
+            parse_mode="HTML",
+        )
+
+    @router.callback_query(F.data == "menu:version")
+    async def cb_version(callback: CallbackQuery) -> None:
+        if not callback.message:
+            await callback.answer()
+            return
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ 返回主菜单", callback_data="menu:home")]
+            ]
+        )
+        try:
+            await callback.message.edit_text(
+                format_version_html(), parse_mode="HTML", reply_markup=kb
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    @router.callback_query(F.data == "menu:fortune")
+    async def cb_fortune(callback: CallbackQuery) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        res = generate_daily_fortune(
+            callback.from_user.id, tz_name=stats_service.default_timezone
+        )
+        await callback.answer("🔮 占卜完成！")
+        await callback.message.answer(
+            format_fortune_html(callback.from_user.full_name, res),
+            parse_mode="HTML",
+        )
 
     @router.callback_query(F.data == "menu:home")
     async def cb_menu_home(
