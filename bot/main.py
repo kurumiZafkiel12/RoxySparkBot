@@ -34,29 +34,29 @@ logger = logging.getLogger(__name__)
 
 
 def build_private_commands() -> list[BotCommand]:
-    """私聊场景专属命令菜单（去除群专属命令与重复入口）。"""
+    """私聊场景专属命令菜单（按高频操作排序）。"""
     return [
         BotCommand(command="menu", description="打开控制台主菜单"),
-        BotCommand(command="lottery", description="发起抽奖或管理进行中的抽奖"),
+        BotCommand(command="lottery", description="发起抽奖（群抽奖/活跃榜/指定名单）"),
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
-        BotCommand(command="q", description="回复消息一键生成贴纸"),
-        BotCommand(command="version", description="查看当前版本号与更新日志"),
+        BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
         BotCommand(command="cancel", description="取消当前进行中的向导"),
         BotCommand(command="help", description="查看功能与指令速查"),
+        BotCommand(command="version", description="查看当前版本与更新日志"),
     ]
 
 
 def build_group_commands() -> list[BotCommand]:
-    """群组场景专属命令菜单（仅保留群内直接可用的核心指令）。"""
+    """群组场景专属命令菜单（高频互动前置，无群管指令）。"""
     return [
-        BotCommand(command="menu", description="打开本群互动面板"),
         BotCommand(command="rank", description="查看本群发言排行榜"),
-        BotCommand(command="wc", description="生成本群高频词云与活跃榜"),
+        BotCommand(command="wc", description="生成本群圆形词云与活跃榜"),
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
-        BotCommand(command="lottery", description="群抽奖管理与发起"),
-        BotCommand(command="q", description="回复消息一键生成贴纸"),
-        BotCommand(command="version", description="查看当前版本号与更新日志"),
-        BotCommand(command="help", description="查看功能与指令速查"),
+        BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
+        BotCommand(command="lottery", description="发起或查看本群抽奖活动"),
+        BotCommand(command="menu", description="打开本群互动面板"),
+        BotCommand(command="help", description="查看指令速查与重算说明"),
+        BotCommand(command="version", description="查看当前版本与更新日志"),
     ]
 
 

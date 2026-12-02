@@ -8,9 +8,9 @@ from bot.version import __version__, format_version_html
 
 
 def test_version_starts_at_0_0_1_and_formats_changelog():
-    assert __version__ == "0.0.1"
+    assert __version__ == "0.0.2"
     html_text = format_version_html()
-    assert "v0.0.1" in html_text
+    assert "v0.0.2" in html_text
     assert "满 10 进一" in html_text
 
 

@@ -42,7 +42,8 @@ def test_scoped_bot_commands_have_no_duplicates():
         private_cmds
     )
 
-    # 群组不应出现重复的 /start 或冗余命令
+    # 群组命令应以高频互动（rank/wc/fortune/q/lottery）前置
+    assert group_cmds[:5] == ["rank", "wc", "fortune", "q", "lottery"]
     assert "start" not in group_cmds
     assert "lottery_roster" not in group_cmds
     assert {"menu", "rank", "wc", "fortune", "lottery", "q", "version", "help"} == set(
@@ -72,11 +73,20 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     assert "menu:fortune" in pm_keys
     assert "menu:version" in pm_keys
 
+    # 拉群按钮不应索要删消息/管群等群管权限
+    add_btn = pm_buttons[0]
+    assert add_btn.url is not None and "admin=" not in add_btn.url
+
     hub_kb = build_private_lottery_hub_keyboard()
     hub_callbacks = [
         btn.callback_data for row in hub_kb.inline_keyboard for btn in row
     ]
-    assert hub_callbacks == ["lotw_pick_group", "lot_roster_start", "menu:home"]
+    assert hub_callbacks == [
+        "lotw_pick_group",
+        "lotrk_pick_group",
+        "lot_roster_start",
+        "menu:home",
+    ]
 
 
 def test_rank_and_wc_keyboards_support_target_chat_id():
@@ -150,13 +160,16 @@ async def test_wordcloud_report_caption_format(stats_repo: StatsRepo):
     caption = await svc.format_wordcloud_report_caption(
         chat_id=-10088, period="today", top_n=5, now=now
     )
-    assert "☁️ 12-02 热门话题 #WordCloud" in caption
-    assert "⏰ 截至今天 22:05" in caption
-    assert "🗣️ 本群 5 位成员共产生 15 条发言" in caption
-    assert "活跃用户排行榜：" in caption
-    assert "    🥇くるみ ときさき 发言数: 5" in caption
-    assert "    🥈Aether C 发言数: 4" in caption
-    assert "    🥉Ria Aris 发言数: 3" in caption
-    assert "    🎖UserFour 发言数: 2" in caption
-    assert "    🎖UserFive 发言数: 1" in caption
-    assert "🎉 感谢大家今天的分享！🎉" in caption
+    assert "RoxySparkBot · 今日群聊热词图鉴" in caption
+    assert "12-02" in caption
+    assert "统计截至 22:05" in caption
+    assert "<b>5</b> 位群友" in caption
+    assert "<b>15</b> 条消息" in caption
+    assert "🥇 <b>くるみ ときさき</b> · 5 条" in caption
+    assert "5️⃣ <b>UserFive</b> · 1 条" in caption
+    assert "周榜每周一重算" in caption
+
+    # 验证周榜每周一重算、月榜每月 1 日重算
+    wed = datetime(2026, 12, 2, 12, 0, tzinfo=ZoneInfo("Asia/Shanghai"))  # 周三
+    assert svc.get_date_range("week", now=wed) == ("2026-11-30", "2026-12-02")  # 周一到周三
+    assert svc.get_date_range("month", now=wed) == ("2026-12-01", "2026-12-02")  # 1日到2日

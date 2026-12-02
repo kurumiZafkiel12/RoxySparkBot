@@ -44,43 +44,43 @@ if TYPE_CHECKING:
 
 PRIVATE_HOME_TEXT = (
     f"✨ <b>RoxySparkBot v{__version__} · 群互动与活动控制台</b>\n\n"
-    "点击下方按钮直接操作，无需背指令 👇\n\n"
-    "• <b>发起抽奖</b>：创建常规群抽奖或指定 TG ID 名单定时抽奖\n"
-    "• <b>管理我的群组</b>：在私聊中查看群排行、词云、发抽奖、改定时播报\n"
-    "• <b>娱乐互动</b>：回复消息发 <code>/q</code> 生成贴纸，发 <code>/fortune</code> 测今日运势\n\n"
+    "专注群聊互动与活动玩法（不涉及群管），点下方按钮直接开玩 👇\n\n"
+    "• <b>发起抽奖</b>：支持常规群抽奖、活跃榜前 N 名抽奖、指定 TG ID 名单抽奖\n"
+    "• <b>我的群组</b>：远程查看群排行、生成圆形词云、发起抽奖与配置播报\n"
+    "• <b>趣味互动</b>：回复消息发 <code>/q</code> 做贴纸，发 <code>/fortune</code> 测今日运势\n\n"
     "🔒 <i>隐私说明：仅统计发言计数与聚合词频，不持久化聊天原文。</i>"
 )
 
 GROUP_HOME_TEXT = (
-    f"✨ <b>RoxySparkBot v{__version__} · 群互动控制面板</b>\n\n"
-    "点击下方按钮即可直接使用本群各项互动功能 👇"
+    f"✨ <b>RoxySparkBot v{__version__} · 群互动面板</b>\n\n"
+    "点下方按钮即可使用本群排行、词云、今日运势与抽奖活动 👇"
 )
 
 PRIVATE_HELP_TEXT = (
     f"📖 <b>RoxySparkBot v{__version__} 指令速查（私聊）</b>\n\n"
     "• <code>/menu</code> — 打开控制台主菜单\n"
-    "• <code>/lottery</code> — 发起常规群抽奖或指定名单定时抽奖\n"
-    "• <code>/lottery_roster</code> — 直接进入指定 TG ID 名单抽奖\n"
+    "• <code>/lottery</code> — 发起抽奖（常规群抽奖 / 活跃榜抽奖 / 指定名单抽奖）\n"
     "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
     "• <code>/q</code> — 回复任意消息一键生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
-    "• <code>/version</code> — 查看当前版本号与最近更新内容\n"
-    "• <code>/cancel</code> — 取消当前进行中的向导流程\n\n"
-    "💡 群排行、词云、停用词与定时播报可通过主菜单「🏘 管理我的群组」或在群内使用 <code>/menu</code> 操作。"
+    "• <code>/cancel</code> — 取消当前进行中的向导流程\n"
+    "• <code>/version</code> — 查看当前版本号与最近更新内容\n\n"
+    "💡 词云与排行榜周期规则：<b>周榜每周一 00:00 重算，月榜每月 1 日 00:00 重算</b>。"
 )
 
 GROUP_HELP_TEXT = (
     f"📖 <b>RoxySparkBot v{__version__} 指令速查（群组）</b>\n\n"
-    "<b>常用互动</b>\n"
-    "• <code>/menu</code> — 打开本群按钮控制面板\n"
-    "• <code>/rank</code> — 查看本群发言排行榜（今日/本周/本月/总榜）\n"
+    "<b>群聊互动</b>\n"
+    "• <code>/rank</code> — 查看本群发言排行榜（今日 / 本周 / 本月 / 总榜）\n"
     "• <code>/wc</code> — 生成本群圆形高频词云与活跃榜\n"
     "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
     "• <code>/q</code> — 回复消息生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
+    "• <code>/lottery</code> — 发起或查看本群抽奖（常规 / 活跃榜前 N 名 / 指定名单）\n"
+    "• <code>/menu</code> — 打开本群按钮互动面板\n"
     "• <code>/version</code> — 查看当前版本号与最近更新内容\n\n"
-    "<b>管理员指令</b>\n"
-    "• <code>/lottery</code> — 管理或发起本群抽奖 / 指定名单抽奖\n"
-    "• <code>/wc_schedule</code> — 配置定时词云与活跃榜播报（支持多档间隔与时间点）\n"
-    "• <code>/wc_stopword</code> — 管理本群自定义词云停用词"
+    "<b>活动与播报配置</b>\n"
+    "• <code>/wc_schedule</code> — 配置词云与活跃榜定时播报（支持多档间隔与时间点）\n"
+    "• <code>/wc_stopword</code> — 配置本群词云屏蔽词\n\n"
+    "💡 <i>周期说明：周榜每周一 00:00 重算，月榜每月 1 日 00:00 重算。</i>"
 )
 
 QUOTE_HELP_TEXT = (
@@ -99,12 +99,8 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text="➕ 添加到群组并设为管理员",
-                    url=(
-                        f"https://t.me/{me.username}"
-                        "?startgroup=roxy_init"
-                        "&admin=manage_chat+delete_messages+pin_messages+invite_users"
-                    ),
+                    text="➕ 拉我进群一起玩",
+                    url=f"https://t.me/{me.username}?startgroup=roxy_init",
                 )
             ]
         )
@@ -114,14 +110,14 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
                 text="🎰 发起抽奖", callback_data="menu:pm_lottery"
             ),
             InlineKeyboardButton(
-                text="📋 我的进行中抽奖", callback_data="menu:my_lotteries"
+                text="📋 进行中的抽奖", callback_data="menu:my_lotteries"
             ),
         ]
     )
     rows.append(
         [
             InlineKeyboardButton(
-                text="🏘 管理我的群组", callback_data="menu:my_groups"
+                text="🏘 我的群组", callback_data="menu:my_groups"
             ),
             InlineKeyboardButton(
                 text="🔮 今日运势", callback_data="menu:fortune"
@@ -134,7 +130,7 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
                 text="💬 /q 贴纸用法", callback_data="menu:quote_help"
             ),
             InlineKeyboardButton(
-                text="📦 版本更新", callback_data="menu:version"
+                text=f"📦 版本 v{__version__}", callback_data="menu:version"
             ),
         ]
     )
@@ -147,20 +143,20 @@ async def build_group_home_keyboard(
     del bot, chat_id
     rows: list[list[InlineKeyboardButton]] = [
         [
-            InlineKeyboardButton(text="📊 发言排行榜", callback_data="menu:grp_rank"),
-            InlineKeyboardButton(text="☁️ 高频词云", callback_data="menu:grp_wc"),
+            InlineKeyboardButton(text="📊 发言排行", callback_data="menu:grp_rank"),
+            InlineKeyboardButton(text="☁️ 圆形词云", callback_data="menu:grp_wc"),
         ],
         [
-            InlineKeyboardButton(text="🎰 群抽奖", callback_data="menu:grp_lottery"),
             InlineKeyboardButton(text="🔮 今日运势", callback_data="menu:fortune"),
+            InlineKeyboardButton(text="🎰 群抽奖", callback_data="menu:grp_lottery"),
         ],
         [
             InlineKeyboardButton(text="⏰ 定时播报", callback_data="menu:grp_sched"),
-            InlineKeyboardButton(text="🚫 停用词", callback_data="menu:grp_sw"),
+            InlineKeyboardButton(text="🚫 词云屏蔽词", callback_data="menu:grp_sw"),
         ],
         [
             InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
-            InlineKeyboardButton(text="📦 版本更新", callback_data="menu:version"),
+            InlineKeyboardButton(text=f"📦 版本 v{__version__}", callback_data="menu:version"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -533,35 +529,41 @@ def create_common_router(
         rows: list[list[InlineKeyboardButton]] = [
             [
                 InlineKeyboardButton(
-                    text="📊 查看该群发言榜", callback_data=f"menu:pm_rank:{target_cid}"
+                    text="📊 发言排行", callback_data=f"menu:pm_rank:{target_cid}"
                 ),
                 InlineKeyboardButton(
-                    text="☁️ 生成该群词云", callback_data=f"menu:pm_wc:{target_cid}"
+                    text="☁️ 圆形词云", callback_data=f"menu:pm_wc:{target_cid}"
                 ),
             ],
             [
                 InlineKeyboardButton(
-                    text="🎰 创建群抽奖",
+                    text="🎰 常规群抽奖",
                     callback_data=f"lotw_start:{target_cid}",
                 ),
+                InlineKeyboardButton(
+                    text="🏆 活跃榜抽奖",
+                    callback_data=f"lotrk_start:{target_cid}",
+                ),
+            ],
+            [
                 InlineKeyboardButton(
                     text="🎯 指定名单抽奖",
                     callback_data=f"lotr_tgt:{target_cid}",
                 ),
+                InlineKeyboardButton(
+                    text="⏰ 定时播报", callback_data=f"menu:pm_sched:{target_cid}"
+                ),
             ],
             [
                 InlineKeyboardButton(
-                    text="⏰ 定时播报设置", callback_data=f"menu:pm_sched:{target_cid}"
+                    text="🚫 词云屏蔽词", callback_data=f"menu:pm_sw:{target_cid}"
                 ),
-                InlineKeyboardButton(
-                    text="🚫 管理停用词", callback_data=f"menu:pm_sw:{target_cid}"
-                ),
+                InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups"),
             ],
-            [InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups")],
         ]
         try:
             await callback.message.edit_text(
-                f"🏘 <b>正在管理：{html.escape(title)}</b>\n\n请选择要执行的操作 👇",
+                f"🏘 <b>当前群组：{html.escape(title)}</b>\n\n请选择要使用的互动与活动功能 👇",
                 parse_mode="HTML",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
             )
