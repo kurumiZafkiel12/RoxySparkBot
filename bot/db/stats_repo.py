@@ -118,6 +118,37 @@ class StatsRepo:
         ]
         return entries, total
 
+    async def get_period_summary(
+        self,
+        chat_id: int,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> tuple[int, int]:
+        """返回指定时间段内的 (活跃发言人数, 总发言条数)。"""
+        where_clauses = ["chat_id = ?"]
+        params: list[object] = [chat_id]
+        if start_date is not None:
+            where_clauses.append("stat_date >= ?")
+            params.append(start_date)
+        if end_date is not None:
+            where_clauses.append("stat_date <= ?")
+            params.append(end_date)
+        where_sql = " AND ".join(where_clauses)
+        async with self.db.conn.execute(
+            f"""
+            SELECT
+                COUNT(DISTINCT user_id) AS user_count,
+                COALESCE(SUM(msg_count), 0) AS total_msgs
+            FROM user_daily_stats
+            WHERE {where_sql}
+            """,
+            params,
+        ) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return 0, 0
+        return int(row["user_count"] or 0), int(row["total_msgs"] or 0)
+
     async def get_word_frequencies(
         self,
         chat_id: int,
@@ -246,7 +277,7 @@ class StatsRepo:
             """
             SELECT chat_id, timezone, wc_schedule_type, wc_schedule_hour, wc_schedule_minute, wc_schedule_weekday
             FROM chat_settings
-            WHERE wc_schedule_type IN ('daily', 'weekly')
+            WHERE wc_schedule_type IN ('daily', 'weekly', 'interval')
             """
         ) as cur:
             rows = await cur.fetchall()

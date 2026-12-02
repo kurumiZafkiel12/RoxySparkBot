@@ -30,6 +30,7 @@ from bot.handlers.stats import (
     build_schedule_keyboard,
     build_stopwords_keyboard,
     build_wc_keyboard,
+    format_schedule_status,
     is_chat_admin,
 )
 from bot.render import FontManager, RenderPool, render_wordcloud_png
@@ -278,12 +279,11 @@ def create_common_router(
             await callback.answer(f"{label}暂无足够词频数据，先聊几句吧", show_alert=True)
             return
         await callback.answer("正在生成词云…")
-        title = f"{chat.title or '本群'} · {label}词云"
         png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager, title
+            render_wordcloud_png, freqs, font_manager
         )
-        caption = stats_service.format_wordcloud_caption(
-            top10, label, chat.title or ""
+        caption = await stats_service.format_wordcloud_report_caption(
+            chat_id=chat.id, period="today"
         )
         await callback.message.answer_photo(
             photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
@@ -317,15 +317,10 @@ def create_common_router(
         sched = await stats_service.repo.get_chat_schedule(
             chat.id, default_tz=stats_service.default_timezone
         )
-        status_map = {
-            "off": "已关闭",
-            "daily": f"每日 {sched.hour:02d}:{sched.minute:02d}",
-            "weekly": f"每周日 {sched.hour:02d}:{sched.minute:02d}",
-        }
         await callback.answer()
         await callback.message.answer(
-            f"⏰ <b>词云与发言榜定时播报设置</b>\n"
-            f"当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>（时区：{sched.timezone}）\n"
+            f"⏰ <b>词云与活跃榜定时播报设置</b>\n"
+            f"当前状态：<b>{format_schedule_status(sched.schedule_type, sched.hour, sched.minute)}</b>（时区：{sched.timezone}）\n"
             f"点击下方按钮直接切换：",
             parse_mode="HTML",
             reply_markup=build_schedule_keyboard(
@@ -544,9 +539,11 @@ def create_common_router(
             return
         await callback.answer("正在生成该群词云…")
         png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager, f"群组 · {label}词云"
+            render_wordcloud_png, freqs, font_manager
         )
-        caption = stats_service.format_wordcloud_caption(top10, label)
+        caption = await stats_service.format_wordcloud_report_caption(
+            chat_id=target_cid, period="today"
+        )
         await callback.message.answer_photo(
             photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
             caption=caption,
@@ -566,14 +563,9 @@ def create_common_router(
         sched = await stats_service.repo.get_chat_schedule(
             target_cid, default_tz=stats_service.default_timezone
         )
-        status_map = {
-            "off": "已关闭",
-            "daily": f"每日 {sched.hour:02d}:{sched.minute:02d}",
-            "weekly": f"每周日 {sched.hour:02d}:{sched.minute:02d}",
-        }
         await callback.answer()
         await callback.message.answer(
-            f"⏰ <b>定时播报设置</b>\n当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>",
+            f"⏰ <b>定时播报设置</b>\n当前状态：<b>{format_schedule_status(sched.schedule_type, sched.hour, sched.minute)}</b>（时区：{sched.timezone}）",
             parse_mode="HTML",
             reply_markup=build_schedule_keyboard(
                 sched.schedule_type, sched.hour, target_chat_id=target_cid

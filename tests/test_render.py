@@ -20,7 +20,10 @@ def test_wordcloud_render_png():
     assert len(png_bytes) > 1000
     with Image.open(io.BytesIO(png_bytes)) as img:
         assert img.format == "PNG"
-        assert img.size == (900, 540)
+        assert img.size == (1080, 1080)
+        # 圆形蒙版四角应保持纯白背景
+        assert img.getpixel((0, 0)) == (255, 255, 255)
+        assert img.getpixel((1079, 1079)) == (255, 255, 255)
 
 
 def test_quote_render_single_and_multi_webp():

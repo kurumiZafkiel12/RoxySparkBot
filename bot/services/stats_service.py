@@ -154,6 +154,57 @@ class StatsService:
             lines.append(f"{idx}. <code>{html.escape(word)}</code> ({count})")
         return "\n".join(lines)
 
+    async def format_wordcloud_report_caption(
+        self,
+        chat_id: int,
+        period: str = "today",
+        top_n: int = 5,
+        now: datetime | None = None,
+        tz_name: str | None = None,
+    ) -> str:
+        """构建合并单条图文榜单配文：热门话题 #WordCloud + 统计概览 + Top N 活跃用户排行榜。"""
+        tz = self._get_tz(tz_name)
+        current = now.astimezone(tz) if now else datetime.now(tz)
+        mm_dd = current.strftime("%m-%d")
+        hh_mm = current.strftime("%H:%M")
+
+        start_date, end_date = self.get_date_range(period, now=current, tz_name=tz_name)
+        user_count, total_msgs = await self.repo.get_period_summary(
+            chat_id, start_date, end_date
+        )
+        entries, _ = await self.repo.get_ranking(
+            chat_id, start_date, end_date, limit=top_n
+        )
+
+        if period == "week":
+            header = "☁️ 本周热门话题 #WordCloud"
+            cutoff = f"⏰ 截至 {mm_dd} {hh_mm}"
+            footer = "🎉 感谢大家本周的分享！🎉"
+        elif period == "month":
+            header = "☁️ 本月热门话题 #WordCloud"
+            cutoff = f"⏰ 截至 {mm_dd} {hh_mm}"
+            footer = "🎉 感谢大家本月的分享！🎉"
+        else:
+            header = f"☁️ {mm_dd} 热门话题 #WordCloud"
+            cutoff = f"⏰ 截至今天 {hh_mm}"
+            footer = "🎉 感谢大家今天的分享！🎉"
+
+        lines = [
+            header,
+            cutoff,
+            f"🗣️ 本群 {user_count} 位成员共产生 {total_msgs} 条发言",
+            "🔍 看看有没有你感兴趣的关键词？",
+        ]
+        if entries:
+            medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+            lines.extend(["", "活跃用户排行榜：", ""])
+            for idx, item in enumerate(entries, start=1):
+                badge = medals.get(idx, "🎖")
+                safe_name = html.escape(item.display_name)
+                lines.append(f"    {badge}{safe_name} 发言数: {item.msg_count}")
+        lines.extend(["", footer])
+        return "\n".join(lines)
+
     async def get_user_recent_msg_count(
         self,
         chat_id: int,

@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
+from bot.db import StatsRepo
 from bot.handlers.common import build_group_home_keyboard, build_private_home_keyboard
 from bot.handlers.lottery import build_private_lottery_hub_keyboard
-from bot.handlers.stats import build_rank_keyboard, build_wc_keyboard
+from bot.handlers.stats import (
+    build_rank_keyboard,
+    build_schedule_keyboard,
+    build_wc_keyboard,
+    format_schedule_status,
+)
 from bot.main import build_group_commands, build_private_commands
+from bot.services.stats_service import StatsService
+from bot.services.tokenizer import Tokenizer
 
 
 class _FakeBot:
@@ -84,3 +94,61 @@ def test_rank_and_wc_keyboards_support_target_chat_id():
         "wc:week:-10099",
         "wc:month:-10099",
     ]
+
+
+def test_schedule_keyboard_and_status():
+    kb = build_schedule_keyboard("interval", 6, target_chat_id=-1001)
+    buttons = [btn for row in kb.inline_keyboard for btn in row]
+    callbacks = [btn.callback_data for btn in buttons]
+    assert len(callbacks) == len(set(callbacks))
+    assert "wcs:-1001:interval:2:0" in callbacks
+    assert "wcs:-1001:interval:6:0" in callbacks
+    assert "wcs:-1001:interval:12:0" in callbacks
+    assert "wcs:-1001:daily:12:0" in callbacks
+    assert "wcs:-1001:daily:18:0" in callbacks
+    assert "wcs:-1001:daily:22:0" in callbacks
+    assert "wcs:-1001:weekly:22:0" in callbacks
+    assert "wcs:-1001:off:22:0" in callbacks
+    active_btns = [btn.text for btn in buttons if btn.text.startswith("✅ ")]
+    assert active_btns == ["✅ 每 6 小时"]
+
+    assert format_schedule_status("interval", 6) == "每 6 小时自动播报"
+    assert format_schedule_status("daily", 22, 5) == "每日 22:05"
+    assert format_schedule_status("weekly", 22, 0) == "每周日 22:00"
+    assert format_schedule_status("off") == "已关闭"
+
+
+async def test_wordcloud_report_caption_format(stats_repo: StatsRepo):
+    svc = StatsService(stats_repo, Tokenizer())
+    now = datetime(2026, 12, 2, 22, 5, tzinfo=ZoneInfo("Asia/Shanghai"))
+    users = [
+        (1, "くるみ ときさき", 5),
+        (2, "Aether C", 4),
+        (3, "Ria Aris", 3),
+        (4, "UserFour", 2),
+        (5, "UserFive", 1),
+    ]
+    for uid, name, count in users:
+        for _ in range(count):
+            await svc.record_text_message(
+                chat_id=-10088,
+                user_id=uid,
+                display_name=name,
+                username="",
+                text="今天模型话题好热闹啊",
+                now=now,
+            )
+
+    caption = await svc.format_wordcloud_report_caption(
+        chat_id=-10088, period="today", top_n=5, now=now
+    )
+    assert "☁️ 12-02 热门话题 #WordCloud" in caption
+    assert "⏰ 截至今天 22:05" in caption
+    assert "🗣️ 本群 5 位成员共产生 15 条发言" in caption
+    assert "活跃用户排行榜：" in caption
+    assert "    🥇くるみ ときさき 发言数: 5" in caption
+    assert "    🥈Aether C 发言数: 4" in caption
+    assert "    🥉Ria Aris 发言数: 3" in caption
+    assert "    🎖UserFour 发言数: 2" in caption
+    assert "    🎖UserFive 发言数: 1" in caption
+    assert "🎉 感谢大家今天的分享！🎉" in caption

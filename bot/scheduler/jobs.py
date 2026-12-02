@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from bot.db.lottery_repo import LotteryRecord, LotteryRepo
 from bot.db.stats_repo import ChatSchedule, StatsRepo
@@ -85,6 +86,10 @@ class SchedulerManager:
                 timezone=tz,
             )
             period = "week"
+        elif sched.schedule_type == "interval":
+            hours = max(1, min(24, int(sched.hour or 6)))
+            trigger = IntervalTrigger(hours=hours, timezone=tz)
+            period = "today"
         else:
             return
 

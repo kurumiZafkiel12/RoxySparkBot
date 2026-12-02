@@ -59,41 +59,62 @@ def build_wc_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
+def format_schedule_status(
+    schedule_type: str, hour: int = 22, minute: int = 0
+) -> str:
+    if schedule_type == "daily":
+        return f"每日 {hour:02d}:{minute:02d}"
+    if schedule_type == "weekly":
+        return f"每周日 {hour:02d}:{minute:02d}"
+    if schedule_type == "interval":
+        return f"每 {max(1, int(hour or 6))} 小时自动播报"
+    return "已关闭"
+
+
 def build_schedule_keyboard(
     current_type: str,
     current_hour: int = 22,
     target_chat_id: int | None = None,
 ) -> InlineKeyboardMarkup:
     cid = str(target_chat_id) if target_chat_id is not None else "cur"
-    presets = [
-        ("daily", 20, "每日 20:00"),
-        ("daily", 21, "每日 21:00"),
-        ("daily", 22, "每日 22:00"),
-        ("daily", 23, "每日 23:00"),
-        ("weekly", 22, "每周日 22:00"),
-        ("off", 22, "🔕 关闭定时播报"),
+    layout: list[list[tuple[str, int, str]]] = [
+        [
+            ("interval", 2, "每 2 小时"),
+            ("interval", 4, "每 4 小时"),
+            ("interval", 6, "每 6 小时"),
+        ],
+        [
+            ("interval", 8, "每 8 小时"),
+            ("interval", 12, "每 12 小时"),
+        ],
+        [
+            ("daily", 12, "每日 12:00"),
+            ("daily", 18, "每日 18:00"),
+            ("daily", 20, "每日 20:00"),
+        ],
+        [
+            ("daily", 21, "每日 21:00"),
+            ("daily", 22, "⭐ 每日 22:00"),
+            ("daily", 23, "每日 23:00"),
+        ],
+        [
+            ("weekly", 22, "每周日 22:00"),
+            ("off", 22, "🔕 关闭定时"),
+        ],
     ]
     rows: list[list[InlineKeyboardButton]] = []
-    row: list[InlineKeyboardButton] = []
-    for mode, hour, label in presets:
-        active = (mode == "off" and current_type == "off") or (
-            mode == current_type and hour == current_hour
-        )
-        text = f"✅ {label}" if active else label
-        btn = InlineKeyboardButton(
-            text=text, callback_data=f"wcs:{cid}:{mode}:{hour}:0"
-        )
-        if mode == "off":
-            if row:
-                rows.append(row)
-                row = []
-            rows.append([btn])
-        else:
-            row.append(btn)
-            if len(row) == 2:
-                rows.append(row)
-                row = []
-    if row:
+    for row_spec in layout:
+        row: list[InlineKeyboardButton] = []
+        for mode, hour, label in row_spec:
+            active = (mode == "off" and current_type == "off") or (
+                mode == current_type and hour == current_hour
+            )
+            text = f"✅ {label}" if active else label
+            row.append(
+                InlineKeyboardButton(
+                    text=text, callback_data=f"wcs:{cid}:{mode}:{hour}:0"
+                )
+            )
         rows.append(row)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -218,12 +239,11 @@ def create_stats_router(
                 reply_markup=build_wc_keyboard("today"),
             )
             return
-        title = f"{message.chat.title or '本群'} · {label}词云"
         png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager, title
+            render_wordcloud_png, freqs, font_manager
         )
-        caption = stats_service.format_wordcloud_caption(
-            top10, label, message.chat.title or ""
+        caption = await stats_service.format_wordcloud_report_caption(
+            chat_id=message.chat.id, period="today"
         )
         await message.reply_photo(
             photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
@@ -267,12 +287,11 @@ def create_stats_router(
             await callback.answer(f"{label}暂无足够词频数据", show_alert=True)
             return
         await callback.answer(f"正在生成{label}词云…")
-        title = f"{chat_title} · {label}词云"
         png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager, title
+            render_wordcloud_png, freqs, font_manager
         )
-        caption = stats_service.format_wordcloud_caption(
-            top10, label, "" if target_chat_id is not None else (callback.message.chat.title or "")
+        caption = await stats_service.format_wordcloud_report_caption(
+            chat_id=chat_id, period=period
         )
         media = InputMediaPhoto(
             media=BufferedInputFile(png_bytes, filename=f"wordcloud_{period}.png"),
@@ -305,7 +324,7 @@ def create_stats_router(
             await message.reply("⛔ 仅本群管理员可配置定时发言榜与词云播报。")
             return
 
-        # 支持快捷参数：/wc_schedule daily 21:30 | /wc_schedule weekly 20:00 | /wc_schedule off
+        # 支持快捷参数：/wc_schedule daily 22:05 | /wc_schedule weekly 22:00 | /wc_schedule interval 6 | /wc_schedule off
         args = (message.text or "").split()[1:]
         if args:
             mode = args[0].lower()
@@ -316,7 +335,34 @@ def create_stats_router(
                     timezone=stats_service.default_timezone,
                 )
                 scheduler.sync_chat_wordcloud_job(sched)
-                await message.reply("✅ 已关闭本群定时发言榜与词云播报。")
+                await message.reply("✅ 已关闭本群定时词云与活跃榜播报。")
+                return
+            if mode == "interval":
+                hours = 6
+                if len(args) >= 2:
+                    try:
+                        hours = int(args[1].rstrip("hH"))
+                        if not (1 <= hours <= 24):
+                            raise ValueError
+                    except ValueError:
+                        await message.reply(
+                            "间隔小时数需为 1~24 的整数，例如：<code>/wc_schedule interval 6</code>。",
+                            parse_mode="HTML",
+                        )
+                        return
+                sched = await stats_service.repo.set_chat_schedule(
+                    chat_id=message.chat.id,
+                    schedule_type="interval",
+                    hour=hours,
+                    minute=0,
+                    weekday=6,
+                    timezone=stats_service.default_timezone,
+                )
+                scheduler.sync_chat_wordcloud_job(sched)
+                await message.reply(
+                    f"✅ 已设置定时播报：<b>{format_schedule_status(sched.schedule_type, sched.hour, sched.minute)}</b>（时区：{sched.timezone}）",
+                    parse_mode="HTML",
+                )
                 return
             if mode in {"daily", "weekly"}:
                 hour, minute = 22, 0
@@ -328,7 +374,7 @@ def create_stats_router(
                             raise ValueError
                     except ValueError:
                         await message.reply(
-                            "时间格式错误，请使用 <code>HH:MM</code>（如 <code>/wc_schedule daily 21:30</code>）。",
+                            "时间格式错误，请使用 <code>HH:MM</code>（如 <code>/wc_schedule daily 22:05</code>）。",
                             parse_mode="HTML",
                         )
                         return
@@ -341,11 +387,7 @@ def create_stats_router(
                     timezone=stats_service.default_timezone,
                 )
                 scheduler.sync_chat_wordcloud_job(sched)
-                desc = (
-                    f"每日 {hour:02d}:{minute:02d}"
-                    if mode == "daily"
-                    else f"每周日 {hour:02d}:{minute:02d}"
-                )
+                desc = format_schedule_status(mode, hour, minute)
                 await message.reply(
                     f"✅ 已设置定时播报：<b>{desc}</b>（时区：{sched.timezone}）",
                     parse_mode="HTML",
@@ -355,15 +397,10 @@ def create_stats_router(
         sched = await stats_service.repo.get_chat_schedule(
             message.chat.id, default_tz=stats_service.default_timezone
         )
-        status_map = {
-            "off": "已关闭",
-            "daily": f"每日 {sched.hour:02d}:{sched.minute:02d}",
-            "weekly": f"每周日 {sched.hour:02d}:{sched.minute:02d}",
-        }
         await message.reply(
-            f"⏰ <b>词云与发言榜定时播报设置</b>\n"
-            f"当前状态：<b>{status_map.get(sched.schedule_type, '已关闭')}</b>（时区：{sched.timezone}）\n"
-            f"点击下方按钮直接选择播报时间：",
+            f"⏰ <b>词云与活跃榜定时播报设置</b>\n"
+            f"当前状态：<b>{format_schedule_status(sched.schedule_type, sched.hour, sched.minute)}</b>（时区：{sched.timezone}）\n"
+            f"点击下方按钮一键切换，或发送 <code>/wc_schedule daily 22:05</code> / <code>/wc_schedule interval 3</code> 自定义：",
             parse_mode="HTML",
             reply_markup=build_schedule_keyboard(
                 sched.schedule_type, sched.hour, target_chat_id=message.chat.id
@@ -516,7 +553,7 @@ def create_stats_router(
         if not await is_chat_admin(bot, target_chat_id, callback.from_user.id):
             await callback.answer("⛔ 仅群管理员可修改定时播报设置", show_alert=True)
             return
-        if mode not in {"off", "daily", "weekly"}:
+        if mode not in {"off", "daily", "weekly", "interval"}:
             await callback.answer("无效模式")
             return
         sched = await stats_service.repo.set_chat_schedule(
@@ -528,15 +565,11 @@ def create_stats_router(
             timezone=stats_service.default_timezone,
         )
         scheduler.sync_chat_wordcloud_job(sched)
-        status_map = {
-            "off": "已关闭",
-            "daily": f"每日 {hour:02d}:{minute:02d}",
-            "weekly": f"每周日 {hour:02d}:{minute:02d}",
-        }
+        status_desc = format_schedule_status(mode, hour, minute)
         try:
             await callback.message.edit_text(
-                f"⏰ <b>词云与发言榜定时播报设置</b>\n"
-                f"当前状态：<b>{status_map[mode]}</b>（时区：{sched.timezone}）\n"
+                f"⏰ <b>词云与活跃榜定时播报设置</b>\n"
+                f"当前状态：<b>{status_desc}</b>（时区：{sched.timezone}）\n"
                 f"设置已保存并生效 ✨",
                 parse_mode="HTML",
                 reply_markup=build_schedule_keyboard(
@@ -545,6 +578,6 @@ def create_stats_router(
             )
         except TelegramBadRequest:
             pass
-        await callback.answer(f"已设置为：{status_map[mode]}")
+        await callback.answer(f"已设置为：{status_desc}")
 
     return router

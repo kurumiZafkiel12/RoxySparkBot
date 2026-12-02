@@ -88,25 +88,23 @@ async def run_bot() -> None:
 
     async def on_send_scheduled_report(chat_id: int, period: str) -> None:
         try:
-            rank_html = await stats_service.format_ranking_html(
+            freqs, _, _ = await stats_service.get_wordcloud_data(
                 chat_id=chat_id, period=period
             )
-            await bot.send_message(chat_id=chat_id, text=rank_html, parse_mode="HTML")
-
-            freqs, top10, label = await stats_service.get_wordcloud_data(
+            if not freqs:
+                return
+            png_bytes = await render_pool.run(
+                render_wordcloud_png, freqs, font_manager
+            )
+            caption = await stats_service.format_wordcloud_report_caption(
                 chat_id=chat_id, period=period
             )
-            if freqs:
-                png_bytes = await render_pool.run(
-                    render_wordcloud_png, freqs, font_manager, f"定时总结 · {label}词云"
-                )
-                caption = stats_service.format_wordcloud_caption(top10, label)
-                await bot.send_photo(
-                    chat_id=chat_id,
-                    photo=BufferedInputFile(png_bytes, filename=f"wc_{period}.png"),
-                    caption=caption,
-                    parse_mode="HTML",
-                )
+            await bot.send_photo(
+                chat_id=chat_id,
+                photo=BufferedInputFile(png_bytes, filename=f"wc_{period}.png"),
+                caption=caption,
+                parse_mode="HTML",
+            )
         except Exception as exc:
             logger.warning("群 %s 定时词云播报失败: %s", chat_id, exc)
 
