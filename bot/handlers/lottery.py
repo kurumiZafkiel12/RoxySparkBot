@@ -387,8 +387,11 @@ def create_lottery_router(
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text="➕ 拉我进群一起玩",
-                        url=f"https://t.me/{me.username}?startgroup=roxy_init",
+                        text="➕ 拉我进群并授予权限",
+                        url=(
+                            f"https://t.me/{me.username}?startgroup=roxy_init"
+                            "&admin=manage_chat+delete_messages+pin_messages+invite_users"
+                        ),
                     )
                 ]
             )
@@ -502,8 +505,11 @@ def create_lottery_router(
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text="➕ 拉我进群一起玩",
-                        url=f"https://t.me/{me.username}?startgroup=roxy_init",
+                        text="➕ 拉我进群并授予权限",
+                        url=(
+                            f"https://t.me/{me.username}?startgroup=roxy_init"
+                            "&admin=manage_chat+delete_messages+pin_messages+invite_users"
+                        ),
                     )
                 ]
             )
@@ -775,8 +781,11 @@ def create_lottery_router(
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text="➕ 拉我进群一起玩",
-                        url=f"https://t.me/{me.username}?startgroup=roxy_init",
+                        text="➕ 拉我进群并授予权限",
+                        url=(
+                            f"https://t.me/{me.username}?startgroup=roxy_init"
+                            "&admin=manage_chat+delete_messages+pin_messages+invite_users"
+                        ),
                     )
                 ]
             )

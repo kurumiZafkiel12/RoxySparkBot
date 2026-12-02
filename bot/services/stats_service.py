@@ -158,11 +158,11 @@ class StatsService:
         self,
         chat_id: int,
         period: str = "today",
-        top_n: int = 5,
+        top_n: int = 10,
         now: datetime | None = None,
         tz_name: str | None = None,
     ) -> str:
-        """构建 RoxySparkBot 原创风格的词云 + 活跃榜合并配文。"""
+        """构建 RoxySparkBot 原创风格的词云 + 活跃榜合并配文（支持今日/本周/本月/总榜）。"""
         tz = self._get_tz(tz_name)
         current = now.astimezone(tz) if now else datetime.now(tz)
         mm_dd = current.strftime("%m-%d")
@@ -177,15 +177,19 @@ class StatsService:
         )
 
         if period == "week":
-            title_line = f"🫧 <b>RoxySparkBot · 本周群聊热词图鉴</b>（{start_date} ~ {mm_dd}）"
+            title_line = f"🫧 <b>RoxySparkBot · 本周热词与活跃榜</b>（{start_date} ~ {mm_dd}）"
             scope_note = "周榜每周一 00:00 重算"
             period_word = "本周"
         elif period == "month":
-            title_line = f"🫧 <b>RoxySparkBot · 本月群聊热词图鉴</b>（{current.strftime('%Y-%m')}）"
+            title_line = f"🫧 <b>RoxySparkBot · 本月热词与活跃榜</b>（{current.strftime('%Y-%m')}）"
             scope_note = "月榜每月 1 日 00:00 重算"
             period_word = "本月"
+        elif period == "all":
+            title_line = "🫧 <b>RoxySparkBot · 历史总榜与热词</b>"
+            scope_note = "统计全周期累计发言与热词"
+            period_word = "累计"
         else:
-            title_line = f"🫧 <b>RoxySparkBot · 今日群聊热词图鉴</b>（{mm_dd}）"
+            title_line = f"🫧 <b>RoxySparkBot · 今日热词与活跃榜</b>（{mm_dd}）"
             scope_note = "周榜每周一重算 · 月榜每月 1 日重算"
             period_word = "今日"
 
@@ -193,13 +197,18 @@ class StatsService:
             title_line,
             f"⏱ 统计截至 {hh_mm} · {period_word}共 <b>{user_count}</b> 位群友发出 <b>{total_msgs}</b> 条消息",
         ]
-        if entries:
-            medals = {1: "🥇", 2: "🥈", 3: "🥉", 4: "4️⃣", 5: "5️⃣"}
-            lines.extend(["", f"🏆 <b>{period_word}水群活跃榜 Top {len(entries)}</b>"])
+        if entries and total_msgs > 0:
+            medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+            lines.extend(["", f"🏆 <b>{period_word}活跃榜 Top {len(entries)}</b>"])
             for idx, item in enumerate(entries, start=1):
                 badge = medals.get(idx, f"{idx}.")
+                ratio = (item.msg_count / total_msgs) * 100
                 safe_name = html.escape(item.display_name)
-                lines.append(f"{badge} <b>{safe_name}</b> · {item.msg_count} 条")
+                lines.append(
+                    f"{badge} <b>{safe_name}</b> · {item.msg_count} 条 ({ratio:.1f}%)"
+                )
+        else:
+            lines.append("\n暂无符合统计条件的发言记录，大家快来说话吧 ✨")
         lines.extend(["", f"✨ <i>{scope_note}</i>"])
         return "\n".join(lines)
 

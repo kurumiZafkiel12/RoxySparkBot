@@ -42,11 +42,12 @@ def test_scoped_bot_commands_have_no_duplicates():
         private_cmds
     )
 
-    # 群组命令应以高频互动（rank/wc/fortune/q/lottery）前置
-    assert group_cmds[:5] == ["rank", "wc", "fortune", "q", "lottery"]
+    # 群组命令应以合并后的 /wc 置顶，不再重复列出 /rank
+    assert group_cmds[:4] == ["wc", "fortune", "q", "lottery"]
     assert "start" not in group_cmds
+    assert "rank" not in group_cmds
     assert "lottery_roster" not in group_cmds
-    assert {"menu", "rank", "wc", "fortune", "lottery", "q", "version", "help"} == set(
+    assert {"menu", "wc", "fortune", "lottery", "q", "version", "help"} == set(
         group_cmds
     )
 
@@ -57,12 +58,13 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     grp_kb = await build_group_home_keyboard(bot, -100123456)
     grp_buttons = [btn for row in grp_kb.inline_keyboard for btn in row]
     grp_callbacks = [btn.callback_data for btn in grp_buttons]
-    assert len(grp_buttons) == 8
+    assert len(grp_buttons) == 6
     assert len(grp_callbacks) == len(set(grp_callbacks))
     assert all(btn.url is None for btn in grp_buttons)
+    assert "menu:grp_wc" in grp_callbacks
+    assert "menu:grp_rank" not in grp_callbacks
     assert "menu:grp_lottery" in grp_callbacks
     assert "menu:fortune" in grp_callbacks
-    assert "menu:version" in grp_callbacks
 
     pm_kb = await build_private_home_keyboard(bot)
     pm_buttons = [btn for row in pm_kb.inline_keyboard for btn in row]
@@ -73,9 +75,9 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     assert "menu:fortune" in pm_keys
     assert "menu:version" in pm_keys
 
-    # 拉群按钮不应索要删消息/管群等群管权限
+    # 拉群按钮保留必要管理员权限勾选，确保免受 Privacy Mode 限制
     add_btn = pm_buttons[0]
-    assert add_btn.url is not None and "admin=" not in add_btn.url
+    assert add_btn.url is not None and "admin=" in add_btn.url
 
     hub_kb = build_private_lottery_hub_keyboard()
     hub_callbacks = [
@@ -111,6 +113,7 @@ def test_rank_and_wc_keyboards_support_target_chat_id():
         "wc:today:-10099",
         "wc:week:-10099",
         "wc:month:-10099",
+        "wc:all:-10099",
     ]
 
 
@@ -158,16 +161,21 @@ async def test_wordcloud_report_caption_format(stats_repo: StatsRepo):
             )
 
     caption = await svc.format_wordcloud_report_caption(
-        chat_id=-10088, period="today", top_n=5, now=now
+        chat_id=-10088, period="today", top_n=10, now=now
     )
-    assert "RoxySparkBot · 今日群聊热词图鉴" in caption
+    assert "RoxySparkBot · 今日热词与活跃榜" in caption
     assert "12-02" in caption
     assert "统计截至 22:05" in caption
     assert "<b>5</b> 位群友" in caption
     assert "<b>15</b> 条消息" in caption
-    assert "🥇 <b>くるみ ときさき</b> · 5 条" in caption
-    assert "5️⃣ <b>UserFive</b> · 1 条" in caption
+    assert "🥇 <b>くるみ ときさき</b> · 5 条 (33.3%)" in caption
+    assert "5. <b>UserFive</b> · 1 条 (6.7%)" in caption
     assert "周榜每周一重算" in caption
+
+    all_caption = await svc.format_wordcloud_report_caption(
+        chat_id=-10088, period="all", top_n=10, now=now
+    )
+    assert "历史总榜与热词" in all_caption
 
     # 验证周榜每周一重算、月榜每月 1 日重算
     wed = datetime(2026, 12, 2, 12, 0, tzinfo=ZoneInfo("Asia/Shanghai"))  # 周三

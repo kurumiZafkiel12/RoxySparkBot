@@ -47,10 +47,9 @@ def build_private_commands() -> list[BotCommand]:
 
 
 def build_group_commands() -> list[BotCommand]:
-    """群组场景专属命令菜单（高频互动前置，无群管指令）。"""
+    """群组场景专属命令菜单（词云与活跃榜合一，高频互动前置）。"""
     return [
-        BotCommand(command="rank", description="查看本群发言排行榜"),
-        BotCommand(command="wc", description="生成本群圆形词云与活跃榜"),
+        BotCommand(command="wc", description="查看本群词云与活跃排行榜"),
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
         BotCommand(command="lottery", description="发起或查看本群抽奖活动"),

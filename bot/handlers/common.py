@@ -70,8 +70,7 @@ PRIVATE_HELP_TEXT = (
 GROUP_HELP_TEXT = (
     f"📖 <b>RoxySparkBot v{__version__} 指令速查（群组）</b>\n\n"
     "<b>群聊互动</b>\n"
-    "• <code>/rank</code> — 查看本群发言排行榜（今日 / 本周 / 本月 / 总榜）\n"
-    "• <code>/wc</code> — 生成本群圆形高频词云与活跃榜\n"
+    "• <code>/wc</code> — 查看本群圆形词云与活跃排行榜（今日 / 本周 / 本月 / 总榜，兼容 <code>/rank</code>）\n"
     "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
     "• <code>/q</code> — 回复消息生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
     "• <code>/lottery</code> — 发起或查看本群抽奖（常规 / 活跃榜前 N 名 / 指定名单）\n"
@@ -99,8 +98,12 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text="➕ 拉我进群一起玩",
-                    url=f"https://t.me/{me.username}?startgroup=roxy_init",
+                    text="➕ 拉我进群并授予权限",
+                    url=(
+                        f"https://t.me/{me.username}"
+                        "?startgroup=roxy_init"
+                        "&admin=manage_chat+delete_messages+pin_messages+invite_users"
+                    ),
                 )
             ]
         )
@@ -143,20 +146,16 @@ async def build_group_home_keyboard(
     del bot, chat_id
     rows: list[list[InlineKeyboardButton]] = [
         [
-            InlineKeyboardButton(text="📊 发言排行", callback_data="menu:grp_rank"),
-            InlineKeyboardButton(text="☁️ 圆形词云", callback_data="menu:grp_wc"),
+            InlineKeyboardButton(text="☁️ 词云与活跃榜", callback_data="menu:grp_wc"),
+            InlineKeyboardButton(text="🔮 今日运势", callback_data="menu:fortune"),
         ],
         [
-            InlineKeyboardButton(text="🔮 今日运势", callback_data="menu:fortune"),
             InlineKeyboardButton(text="🎰 群抽奖", callback_data="menu:grp_lottery"),
+            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
         ],
         [
             InlineKeyboardButton(text="⏰ 定时播报", callback_data="menu:grp_sched"),
             InlineKeyboardButton(text="🚫 词云屏蔽词", callback_data="menu:grp_sw"),
-        ],
-        [
-            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
-            InlineKeyboardButton(text=f"📦 版本 v{__version__}", callback_data="menu:version"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -316,44 +315,32 @@ def create_common_router(
         await callback.answer()
 
     # ---------- 群内快捷面板回调 ----------
-    @router.callback_query(F.data == "menu:grp_rank")
-    async def cb_grp_rank(callback: CallbackQuery) -> None:
-        if not callback.message:
-            await callback.answer()
-            return
-        chat = callback.message.chat
-        text = await stats_service.format_ranking_html(
-            chat_id=chat.id, period="today", chat_title=chat.title or ""
-        )
-        await callback.answer()
-        await callback.message.answer(
-            text, parse_mode="HTML", reply_markup=build_rank_keyboard("today")
-        )
-
-    @router.callback_query(F.data == "menu:grp_wc")
+    @router.callback_query(F.data.in_({"menu:grp_wc", "menu:grp_rank"}))
     async def cb_grp_wc(callback: CallbackQuery) -> None:
         if not callback.message:
             await callback.answer()
             return
         chat = callback.message.chat
-        freqs, top10, label = await stats_service.get_wordcloud_data(
+        freqs, _, _ = await stats_service.get_wordcloud_data(
             chat_id=chat.id, period="today"
-        )
-        if not freqs:
-            await callback.answer(f"{label}暂无足够词频数据，先聊几句吧", show_alert=True)
-            return
-        await callback.answer("正在生成词云…")
-        png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager
         )
         caption = await stats_service.format_wordcloud_report_caption(
             chat_id=chat.id, period="today"
+        )
+        kb = build_wc_keyboard("today")
+        if not freqs:
+            await callback.answer()
+            await callback.message.answer(caption, parse_mode="HTML", reply_markup=kb)
+            return
+        await callback.answer("正在生成词云与活跃榜…")
+        png_bytes = await render_pool.run(
+            render_wordcloud_png, freqs, font_manager
         )
         await callback.message.answer_photo(
             photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
             caption=caption,
             parse_mode="HTML",
-            reply_markup=build_wc_keyboard("today"),
+            reply_markup=kb,
         )
 
     @router.callback_query(F.data == "menu:grp_lottery")
@@ -529,37 +516,32 @@ def create_common_router(
         rows: list[list[InlineKeyboardButton]] = [
             [
                 InlineKeyboardButton(
-                    text="📊 发言排行", callback_data=f"menu:pm_rank:{target_cid}"
+                    text="☁️ 词云与活跃榜", callback_data=f"menu:pm_wc:{target_cid}"
                 ),
-                InlineKeyboardButton(
-                    text="☁️ 圆形词云", callback_data=f"menu:pm_wc:{target_cid}"
-                ),
-            ],
-            [
                 InlineKeyboardButton(
                     text="🎰 常规群抽奖",
                     callback_data=f"lotw_start:{target_cid}",
                 ),
+            ],
+            [
                 InlineKeyboardButton(
                     text="🏆 活跃榜抽奖",
                     callback_data=f"lotrk_start:{target_cid}",
                 ),
-            ],
-            [
                 InlineKeyboardButton(
                     text="🎯 指定名单抽奖",
                     callback_data=f"lotr_tgt:{target_cid}",
                 ),
-                InlineKeyboardButton(
-                    text="⏰ 定时播报", callback_data=f"menu:pm_sched:{target_cid}"
-                ),
             ],
             [
                 InlineKeyboardButton(
+                    text="⏰ 定时播报", callback_data=f"menu:pm_sched:{target_cid}"
+                ),
+                InlineKeyboardButton(
                     text="🚫 词云屏蔽词", callback_data=f"menu:pm_sw:{target_cid}"
                 ),
-                InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups"),
             ],
+            [InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups")],
         ]
         try:
             await callback.message.edit_text(
@@ -571,24 +553,9 @@ def create_common_router(
             pass
         await callback.answer()
 
-    @router.callback_query(F.data.startswith("menu:pm_rank:"))
-    async def cb_pm_rank(callback: CallbackQuery, bot: Bot) -> None:
-        if not callback.message or not callback.from_user or not callback.data:
-            await callback.answer()
-            return
-        target_cid = int(callback.data.split(":")[2])
-        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
-            await callback.answer("⛔ 无权查看", show_alert=True)
-            return
-        text = await stats_service.format_ranking_html(chat_id=target_cid, period="today")
-        await callback.answer()
-        await callback.message.answer(
-            text,
-            parse_mode="HTML",
-            reply_markup=build_rank_keyboard("today", target_chat_id=target_cid),
-        )
-
-    @router.callback_query(F.data.startswith("menu:pm_wc:"))
+    @router.callback_query(
+        F.data.startswith("menu:pm_wc:") | F.data.startswith("menu:pm_rank:")
+    )
     async def cb_pm_wc(callback: CallbackQuery, bot: Bot) -> None:
         if not callback.message or not callback.from_user or not callback.data:
             await callback.answer()
@@ -597,28 +564,26 @@ def create_common_router(
         if not await is_chat_admin(bot, target_cid, callback.from_user.id):
             await callback.answer("⛔ 无权查看", show_alert=True)
             return
-        freqs, top10, label = await stats_service.get_wordcloud_data(
+        freqs, _, _ = await stats_service.get_wordcloud_data(
             chat_id=target_cid, period="today"
-        )
-        if not freqs:
-            await callback.answer("该群今日暂无足够词频数据，试试切换本周/本月", show_alert=False)
-            await callback.message.answer(
-                f"☁️ 该群{label}暂无足够词频数据，可点击下方切换时间范围：",
-                reply_markup=build_wc_keyboard("today", target_chat_id=target_cid),
-            )
-            return
-        await callback.answer("正在生成该群词云…")
-        png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager
         )
         caption = await stats_service.format_wordcloud_report_caption(
             chat_id=target_cid, period="today"
+        )
+        kb = build_wc_keyboard("today", target_chat_id=target_cid)
+        if not freqs:
+            await callback.answer()
+            await callback.message.answer(caption, parse_mode="HTML", reply_markup=kb)
+            return
+        await callback.answer("正在生成该群词云与活跃榜…")
+        png_bytes = await render_pool.run(
+            render_wordcloud_png, freqs, font_manager
         )
         await callback.message.answer_photo(
             photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
             caption=caption,
             parse_mode="HTML",
-            reply_markup=build_wc_keyboard("today", target_chat_id=target_cid),
+            reply_markup=kb,
         )
 
     @router.callback_query(F.data.startswith("menu:pm_sched:"))

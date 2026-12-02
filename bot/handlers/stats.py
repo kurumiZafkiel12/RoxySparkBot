@@ -50,7 +50,7 @@ def build_wc_keyboard(
 ) -> InlineKeyboardMarkup:
     suffix = f":{target_chat_id}" if target_chat_id is not None else ""
     buttons = []
-    for key in ("today", "week", "month"):
+    for key in ("today", "week", "month", "all"):
         label = PERIOD_LABELS[key]
         text = f"• {label} •" if key == current_period else label
         buttons.append(
@@ -165,91 +165,30 @@ def create_stats_router(
 ) -> Router:
     router = Router(name="stats")
 
-    @router.message(Command("rank"))
-    async def cmd_rank(message: Message) -> None:
-        if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
-            await message.reply("请在群组中使用 /rank 查看本群发言排行榜。")
-            return
-        text = await stats_service.format_ranking_html(
-            chat_id=message.chat.id,
-            period="today",
-            chat_title=message.chat.title or "",
-        )
-        await message.reply(
-            text,
-            parse_mode="HTML",
-            reply_markup=build_rank_keyboard("today"),
-        )
-
-    @router.callback_query(F.data.startswith("rank:"))
-    async def cb_rank_switch(callback: CallbackQuery, bot: Bot) -> None:
-        if not callback.message or not callback.data:
-            await callback.answer()
-            return
-        parts = callback.data.split(":")
-        period = parts[1] if len(parts) >= 2 else ""
-        if period not in PERIOD_LABELS:
-            await callback.answer("无效的时间范围", show_alert=False)
-            return
-        target_chat_id: int | None = None
-        if len(parts) >= 3:
-            try:
-                target_chat_id = int(parts[2])
-            except ValueError:
-                await callback.answer("无效的群组参数")
-                return
-            if not callback.from_user or not await is_chat_admin(
-                bot, target_chat_id, callback.from_user.id
-            ):
-                await callback.answer("⛔ 无权查看该群排行", show_alert=True)
-                return
-            chat_id = target_chat_id
-            chat_title = ""
-        else:
-            chat_id = callback.message.chat.id
-            chat_title = callback.message.chat.title or ""
-        text = await stats_service.format_ranking_html(
-            chat_id=chat_id,
-            period=period,
-            chat_title=chat_title,
-        )
-        try:
-            await callback.message.edit_text(
-                text,
-                parse_mode="HTML",
-                reply_markup=build_rank_keyboard(period, target_chat_id=target_chat_id),
-            )
-        except TelegramBadRequest as exc:
-            if "message is not modified" not in str(exc).lower():
-                logger.warning("更新 /rank 失败: %s", exc)
-        await callback.answer(f"已切换至{PERIOD_LABELS[period]}")
-
-    @router.message(Command("wc", "wordcloud"))
+    @router.message(Command("wc", "wordcloud", "rank"))
     async def cmd_wordcloud(message: Message) -> None:
         if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
-            await message.reply("请在群组中使用 /wc 生成本群词云。")
+            await message.reply("请在群组中使用 /wc 查看本群词云与活跃排行榜。")
             return
-        freqs, top10, label = await stats_service.get_wordcloud_data(
+        freqs, _, _ = await stats_service.get_wordcloud_data(
             chat_id=message.chat.id,
             period="today",
-        )
-        if not freqs:
-            await message.reply(
-                f"☁️ {label}还没有足够的高频词汇数据，等大家多聊几句再来试试吧！",
-                reply_markup=build_wc_keyboard("today"),
-            )
-            return
-        png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager
         )
         caption = await stats_service.format_wordcloud_report_caption(
             chat_id=message.chat.id, period="today"
+        )
+        kb = build_wc_keyboard("today")
+        if not freqs:
+            await message.reply(caption, parse_mode="HTML", reply_markup=kb)
+            return
+        png_bytes = await render_pool.run(
+            render_wordcloud_png, freqs, font_manager
         )
         await message.reply_photo(
             photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
             caption=caption,
             parse_mode="HTML",
-            reply_markup=build_wc_keyboard("today"),
+            reply_markup=kb,
         )
 
     @router.callback_query(F.data.startswith("wc:"))
@@ -259,7 +198,7 @@ def create_stats_router(
             return
         parts = callback.data.split(":")
         period = parts[1] if len(parts) >= 2 else ""
-        if period not in {"today", "week", "month"}:
+        if period not in PERIOD_LABELS:
             await callback.answer("无效的时间范围")
             return
         target_chat_id: int | None = None
@@ -272,40 +211,46 @@ def create_stats_router(
             if not callback.from_user or not await is_chat_admin(
                 bot, target_chat_id, callback.from_user.id
             ):
-                await callback.answer("⛔ 无权查看该群词云", show_alert=True)
+                await callback.answer("⛔ 无权查看该群词云与活跃榜", show_alert=True)
                 return
             chat_id = target_chat_id
-            chat_title = "群组"
         else:
             chat_id = callback.message.chat.id
-            chat_title = callback.message.chat.title or "本群"
-        freqs, top10, label = await stats_service.get_wordcloud_data(
+        freqs, _, label = await stats_service.get_wordcloud_data(
             chat_id=chat_id,
             period=period,
         )
-        if not freqs:
-            await callback.answer(f"{label}暂无足够词频数据", show_alert=True)
-            return
-        await callback.answer(f"正在生成{label}词云…")
-        png_bytes = await render_pool.run(
-            render_wordcloud_png, freqs, font_manager
-        )
         caption = await stats_service.format_wordcloud_report_caption(
             chat_id=chat_id, period=period
+        )
+        kb = build_wc_keyboard(period, target_chat_id=target_chat_id)
+        if not freqs:
+            await callback.answer(f"已切换至{label}活跃榜（暂无足够词频图）")
+            try:
+                await callback.message.edit_text(
+                    caption, parse_mode="HTML", reply_markup=kb
+                )
+            except TelegramBadRequest:
+                await callback.message.answer(
+                    caption, parse_mode="HTML", reply_markup=kb
+                )
+            return
+        await callback.answer(f"正在生成{label}词云与活跃榜…")
+        png_bytes = await render_pool.run(
+            render_wordcloud_png, freqs, font_manager
         )
         media = InputMediaPhoto(
             media=BufferedInputFile(png_bytes, filename=f"wordcloud_{period}.png"),
             caption=caption,
             parse_mode="HTML",
         )
-        kb = build_wc_keyboard(period, target_chat_id=target_chat_id)
         try:
             await callback.message.edit_media(
                 media=media,
                 reply_markup=kb,
             )
         except TelegramBadRequest:
-            # 原消息可能是纯文本（无数据提示），改发新图
+            # 原消息可能是纯文本（无词频降级），改发新图文
             await callback.message.answer_photo(
                 photo=BufferedInputFile(png_bytes, filename=f"wordcloud_{period}.png"),
                 caption=caption,
