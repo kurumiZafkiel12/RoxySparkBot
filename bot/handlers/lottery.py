@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -187,6 +187,65 @@ async def execute_lottery_draw_and_notify(
     return True
 
 
+def build_private_lottery_hub_keyboard() -> InlineKeyboardMarkup:
+    """私聊统一抽奖入口面板（去重后仅保留两种抽奖模式 + 返回）。"""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🎰 创建常规群抽奖", callback_data="lotw_pick_group"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🎯 创建指定名单定时抽奖", callback_data="lot_roster_start"
+                )
+            ],
+            [
+                InlineKeyboardButton(text="⬅️ 返回主菜单", callback_data="menu:home"),
+            ],
+        ]
+    )
+
+
+async def render_group_lottery_panel(
+    bot: Bot, lottery_service: LotteryService, chat_id: int
+) -> tuple[str, InlineKeyboardMarkup]:
+    """构建群内抽奖管理面板文案与按钮，供 /lottery 与群主菜单共用。"""
+    me = await bot.get_me()
+    recent = await lottery_service.repo.list_recent_lotteries(chat_id, limit=5)
+    active = [l for l in recent if l.status == "active"]
+
+    lines = [
+        "🎰 <b>群抽奖管理面板</b>",
+        f"当前进行中的抽奖：<b>{len(active)}</b> 个",
+    ]
+    if recent:
+        lines.append("\n📋 <b>本群近期抽奖记录</b>：")
+        badge_map = {"active": "🟢", "drawn": "🏁", "cancelled": "⛔"}
+        for lot in recent:
+            cnt = await lottery_service.repo.get_participant_count(lot.id)
+            lines.append(
+                f"{badge_map.get(lot.status, '•')} <b>#{lot.id}</b> {html.escape(lot.prize_title)}（{cnt} 人参与）"
+            )
+    rows: list[list[InlineKeyboardButton]] = []
+    if me.username:
+        lines.append("\n点击下方按钮前往私聊配置新抽奖，避免在群内刷屏 👇")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🎰 创建常规群抽奖",
+                    url=f"https://t.me/{me.username}?start=lottery_{chat_id}",
+                ),
+                InlineKeyboardButton(
+                    text="🎯 指定名单抽奖",
+                    url=f"https://t.me/{me.username}?start=roster_{chat_id}",
+                ),
+            ]
+        )
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def create_lottery_router(
     lottery_service: LotteryService,
     throttler: ButtonRefreshThrottler,
@@ -195,19 +254,18 @@ def create_lottery_router(
 ) -> Router:
     router = Router(name="lottery")
 
-    # 任何向导状态下，以 / 开头的命令都不应被当作普通输入吞掉
-    @router.message(StateFilter("*"), F.text.startswith("/cancel"))
-    async def cmd_cancel_any_state(message: Message, state: FSMContext) -> None:
-        if await state.get_state() is not None:
-            await state.clear()
-            await message.reply("已取消当前创建流程。")
-        else:
-            await message.reply("当前没有进行中的创建流程。")
-
     @router.message(Command("lottery"))
-    async def cmd_lottery(message: Message, bot: Bot) -> None:
+    async def cmd_lottery(message: Message, bot: Bot, state: FSMContext) -> None:
+        await state.clear()
+        if message.chat.type == ChatType.PRIVATE:
+            await message.reply(
+                "🎰 <b>抽奖中心</b>\n\n请选择要创建的抽奖类型 👇",
+                parse_mode="HTML",
+                reply_markup=build_private_lottery_hub_keyboard(),
+            )
+            return
         if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
-            await message.reply("请在目标群组中发送 /lottery，我会自动引导你到私聊创建该群的抽奖。")
+            await message.reply("请在群组或私聊中使用 /lottery。")
             return
         if not message.from_user or not await is_chat_admin(
             bot, message.chat.id, message.from_user.id
@@ -215,32 +273,26 @@ def create_lottery_router(
             await message.reply("⛔ 仅本群管理员可发起或管理群抽奖。")
             return
 
-        me = await bot.get_me()
-        deep_link = f"https://t.me/{me.username}?start=lottery_{message.chat.id}"
-        roster_link = f"https://t.me/{me.username}?start=roster_{message.chat.id}"
-        recent = await lottery_service.repo.list_recent_lotteries(message.chat.id, limit=5)
-        active = [l for l in recent if l.status == "active"]
-
-        lines = [
-            "🎰 <b>群抽奖管理面板</b>",
-            f"当前进行中的抽奖：<b>{len(active)}</b> 个",
-        ]
-        if recent:
-            lines.append("\n📋 <b>本群近期抽奖记录</b>：")
-            badge_map = {"active": "🟢", "drawn": "🏁", "cancelled": "⛔"}
-            for lot in recent:
-                cnt = await lottery_service.repo.get_participant_count(lot.id)
-                lines.append(
-                    f"{badge_map.get(lot.status, '•')} <b>#{lot.id}</b> {html.escape(lot.prize_title)}（{cnt} 人参与）"
-                )
-        lines.append("\n点击下方按钮前往私聊配置新抽奖，避免在群内刷屏 👇")
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="➕ 前往私聊创建群抽奖", url=deep_link)],
-                [InlineKeyboardButton(text="🎯 创建指定 TG ID 名单定时抽奖", url=roster_link)],
-            ]
+        text, kb = await render_group_lottery_panel(
+            bot, lottery_service, message.chat.id
         )
-        await message.reply("\n".join(lines), parse_mode="HTML", reply_markup=kb)
+        await message.reply(text, parse_mode="HTML", reply_markup=kb)
+
+    @router.callback_query(F.data == "menu:pm_lottery")
+    async def cb_pm_lottery_hub(callback: CallbackQuery, state: FSMContext) -> None:
+        await state.clear()
+        if not callback.message:
+            await callback.answer()
+            return
+        try:
+            await callback.message.edit_text(
+                "🎰 <b>抽奖中心</b>\n\n请选择要创建的抽奖类型 👇",
+                parse_mode="HTML",
+                reply_markup=build_private_lottery_hub_keyboard(),
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
 
     async def _list_manageable_groups(bot: Bot, user_id: int) -> list[tuple[int, str]]:
         """列出：Bot 仍在群内 且 该用户是管理员 的群组。"""
@@ -258,6 +310,111 @@ def create_lottery_router(
                 result.append((cid, title))
         return result
 
+    async def _begin_group_lottery_wizard(
+        target_msg: Message,
+        state: FSMContext,
+        target_chat_id: int,
+        target_title: str = "",
+        edit: bool = False,
+    ) -> None:
+        await state.clear()
+        await state.update_data(target_chat_id=target_chat_id, target_title=target_title)
+        await state.set_state(LotteryCreateStates.prize_title)
+        place = (
+            f"📍 目标群组：<b>{html.escape(target_title)}</b>\n\n"
+            if target_title
+            else ""
+        )
+        text = (
+            "🎰 <b>开始创建群抽奖</b>（随时发送 /cancel 可取消）\n\n"
+            f"{place}"
+            "第 1 步：请输入<b>奖品名称</b>（例如：<code>Telegram Premium 3个月</code>）："
+        )
+        if edit:
+            try:
+                await target_msg.edit_text(text, parse_mode="HTML")
+                return
+            except TelegramBadRequest:
+                pass
+        await target_msg.answer(text, parse_mode="HTML")
+
+    @router.callback_query(F.data == "lotw_pick_group")
+    async def cb_group_lottery_pick_group(
+        callback: CallbackQuery, bot: Bot, state: FSMContext
+    ) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        await state.clear()
+        groups = await _list_manageable_groups(bot, callback.from_user.id)
+        me = await bot.get_me()
+        rows: list[list[InlineKeyboardButton]] = []
+        for cid, title in groups[:15]:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=f"💬 {title[:26]}",
+                        callback_data=f"lotw_start:{cid}",
+                    )
+                ]
+            )
+        if not groups and me.username:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="➕ 先把我拉进群并设为管理员",
+                        url=(
+                            f"https://t.me/{me.username}?startgroup=roxy_init"
+                            "&admin=manage_chat+delete_messages+pin_messages+invite_users"
+                        ),
+                    )
+                ]
+            )
+        rows.append([InlineKeyboardButton(text="⬅️ 返回", callback_data="menu:pm_lottery")])
+        if groups:
+            text = "🎰 <b>创建常规群抽奖</b>\n\n请选择要发布抽奖的目标群组 👇"
+        else:
+            text = (
+                "🎰 <b>创建常规群抽奖</b>\n\n"
+                "⚠️ 暂未找到「我在群里、且你是管理员」的群组。\n"
+                "先把我拉进群并在群里发一条消息（或 <code>/menu</code>）后，再回来选择即可。"
+            )
+        try:
+            await callback.message.edit_text(
+                text,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            )
+        except TelegramBadRequest:
+            pass
+        await callback.answer()
+
+    @router.callback_query(F.data.startswith("lotw_start:"))
+    async def cb_group_lottery_start(
+        callback: CallbackQuery, bot: Bot, state: FSMContext
+    ) -> None:
+        if not callback.message or not callback.from_user or not callback.data:
+            await callback.answer()
+            return
+        try:
+            target_cid = int(callback.data.split(":", 1)[1])
+        except ValueError:
+            await callback.answer("无效的群组参数")
+            return
+        if not await is_chat_admin(bot, target_cid, callback.from_user.id):
+            await callback.answer("⛔ 你已不是该群管理员，或我已不在该群", show_alert=True)
+            return
+        title = f"群组 {target_cid}"
+        try:
+            chat_obj = await bot.get_chat(target_cid)
+            title = chat_obj.title or title
+        except Exception:
+            pass
+        await callback.answer(f"已选：{title}")
+        await _begin_group_lottery_wizard(
+            callback.message, state, target_chat_id=target_cid, target_title=title, edit=True
+        )
+
     async def _show_roster_target_picker(
         msg: Message, bot: Bot, user_id: int, edit: bool = False
     ) -> None:
@@ -271,7 +428,8 @@ def create_lottery_router(
         rows.append(
             [InlineKeyboardButton(text="📩 不发群，仅私聊给我（私人抽奖）", callback_data="lotr_tgt:self")]
         )
-        if me.username:
+        # 仅在没有可管理群组时展示拉群引导，避免与主菜单重复
+        if not groups and me.username:
             rows.append(
                 [
                     InlineKeyboardButton(
@@ -283,6 +441,7 @@ def create_lottery_router(
                     )
                 ]
             )
+        rows.append([InlineKeyboardButton(text="⬅️ 返回", callback_data="menu:pm_lottery")])
         if groups:
             text = (
                 "🎯 <b>创建指定名单定时抽奖</b>\n\n"
@@ -449,16 +608,17 @@ def create_lottery_router(
             await message.reply("⛔ 你不是该群的管理员，无法创建抽奖。")
             return
 
-        await state.clear()
-        await state.update_data(target_chat_id=target_chat_id)
-        await state.set_state(LotteryCreateStates.prize_title)
-        await message.reply(
-            "🎰 <b>开始创建群抽奖</b>（随时发送 /cancel 可取消）\n\n"
-            "第 1 步：请输入<b>奖品名称</b>（例如：<code>Telegram Premium 3个月</code>）：",
-            parse_mode="HTML",
+        title = f"群组 {target_chat_id}"
+        try:
+            chat_obj = await bot.get_chat(target_chat_id)
+            title = chat_obj.title or title
+        except Exception:
+            pass
+        await _begin_group_lottery_wizard(
+            message, state, target_chat_id=target_chat_id, target_title=title
         )
 
-    @router.message(RosterLotteryStates.prize_title)
+    @router.message(RosterLotteryStates.prize_title, F.text, ~F.text.startswith("/"))
     async def roster_prize_title(message: Message, state: FSMContext) -> None:
         title = (message.text or "").strip()
         if not title or len(title) > 100:
@@ -492,7 +652,7 @@ def create_lottery_router(
         if callback.message:
             await _ask_roster_draw_time(callback.message, state, edit=True)
 
-    @router.message(RosterLotteryStates.winner_count)
+    @router.message(RosterLotteryStates.winner_count, F.text, ~F.text.startswith("/"))
     async def roster_winner_count(message: Message, state: FSMContext) -> None:
         try:
             count = int((message.text or "").strip())
@@ -533,7 +693,7 @@ def create_lottery_router(
         if callback.message:
             await _ask_roster_ids(callback.message, state, edit=True)
 
-    @router.message(RosterLotteryStates.draw_time)
+    @router.message(RosterLotteryStates.draw_time, F.text, ~F.text.startswith("/"))
     async def roster_draw_time(message: Message, state: FSMContext) -> None:
         raw = (message.text or "").strip()
         if raw.lower() in {"手动", "manual"}:
@@ -606,7 +766,7 @@ def create_lottery_router(
                 pass
         await msg.answer(text, parse_mode="HTML", reply_markup=kb)
 
-    @router.message(RosterLotteryStates.roster_ids)
+    @router.message(RosterLotteryStates.roster_ids, F.text, ~F.text.startswith("/"))
     async def roster_ids_input(message: Message, state: FSMContext) -> None:
         raw = (message.text or "").strip()
         entries, invalid = parse_roster_input(raw)
@@ -743,15 +903,7 @@ def create_lottery_router(
             parse_mode="HTML",
         )
 
-    @router.message(Command("cancel"))
-    async def cmd_cancel_wizard(message: Message, state: FSMContext) -> None:
-        if await state.get_state() is not None:
-            await state.clear()
-            await message.reply("已取消当前抽奖创建流程。")
-        else:
-            await message.reply("当前没有进行中的创建流程。")
-
-    @router.message(LotteryCreateStates.prize_title)
+    @router.message(LotteryCreateStates.prize_title, F.text, ~F.text.startswith("/"))
     async def wizard_prize_title(message: Message, state: FSMContext) -> None:
         title = (message.text or "").strip()
         if not title or len(title) > 100:
@@ -788,7 +940,7 @@ def create_lottery_router(
         if callback.message:
             await _ask_wizard_winner_count(callback.message, state, edit=True)
 
-    @router.message(LotteryCreateStates.prize_desc)
+    @router.message(LotteryCreateStates.prize_desc, F.text, ~F.text.startswith("/"))
     async def wizard_prize_desc(message: Message, state: FSMContext) -> None:
         desc = (message.text or "").strip()
         if desc in {"无", "-", "skip", "跳过"}:
@@ -821,7 +973,7 @@ def create_lottery_router(
         if callback.message:
             await _ask_wizard_draw_mode(callback.message, state, edit=True)
 
-    @router.message(LotteryCreateStates.winner_count)
+    @router.message(LotteryCreateStates.winner_count, F.text, ~F.text.startswith("/"))
     async def wizard_winner_count(message: Message, state: FSMContext) -> None:
         try:
             count = int((message.text or "").strip())
@@ -863,7 +1015,7 @@ def create_lottery_router(
         if callback.message:
             await _ask_requirement_mode(callback.message, state, edit=True)
 
-    @router.message(LotteryCreateStates.draw_value)
+    @router.message(LotteryCreateStates.draw_value, F.text, ~F.text.startswith("/"))
     async def wizard_draw_value(message: Message, state: FSMContext) -> None:
         data = await state.get_data()
         mode = data.get("draw_mode")
@@ -952,7 +1104,7 @@ def create_lottery_router(
         elif req == "done":
             await _show_confirm(callback.message, state, edit=True)
 
-    @router.message(LotteryCreateStates.requirement_value)
+    @router.message(LotteryCreateStates.requirement_value, F.text, ~F.text.startswith("/"))
     async def wizard_req_value(message: Message, state: FSMContext) -> None:
         data = await state.get_data()
         req_kind = data.get("req_kind")
@@ -1019,8 +1171,20 @@ def create_lottery_router(
             await callback.message.edit_text("已取消发布抽奖。")
             return
 
+        target_chat_id = int(data["target_chat_id"])
+        if not await is_chat_admin(bot, target_chat_id, callback.from_user.id):
+            await callback.answer("⛔ 你已不是该群管理员，或我已不在该群", show_alert=True)
+            await callback.message.edit_text("发布失败：目标群权限已变化，请重新创建。")
+            return
+        if data.get("draw_mode") == "time" and data.get("draw_at"):
+            draw_dt = datetime.fromisoformat(data["draw_at"])
+            if draw_dt <= datetime.now(draw_dt.tzinfo):
+                await callback.answer("开奖时间已过，请重新创建", show_alert=True)
+                await callback.message.edit_text("发布失败：你选的开奖时间已经过了，请重新创建。")
+                return
+
         lottery = await lottery_service.repo.create_lottery(
-            chat_id=int(data["target_chat_id"]),
+            chat_id=target_chat_id,
             creator_id=callback.from_user.id,
             prize_title=data["prize_title"],
             prize_desc=data.get("prize_desc", ""),
@@ -1034,12 +1198,21 @@ def create_lottery_router(
             req_min_days=int(data.get("req_min_days", 7)),
         )
         card_html = lottery_service.format_card_html(lottery, participant_count=0)
-        sent = await bot.send_message(
-            chat_id=lottery.chat_id,
-            text=card_html,
-            parse_mode="HTML",
-            reply_markup=build_lottery_card_keyboard(lottery, 0),
-        )
+        try:
+            sent = await bot.send_message(
+                chat_id=lottery.chat_id,
+                text=card_html,
+                parse_mode="HTML",
+                reply_markup=build_lottery_card_keyboard(lottery, 0),
+            )
+        except Exception as exc:
+            await lottery_service.cancel_lottery(lottery.id)
+            await callback.answer("发布失败", show_alert=True)
+            await callback.message.edit_text(
+                f"发布失败：无法向目标群发送抽奖卡片（{html.escape(str(exc))[:120]}），已自动撤销。",
+                parse_mode="HTML",
+            )
+            return
         await lottery_service.repo.set_message_id(lottery.id, sent.message_id)
         if lottery.draw_mode == "time":
             scheduler.schedule_lottery_draw(lottery)
@@ -1135,6 +1308,31 @@ def create_lottery_router(
             scheduler=scheduler,
             lottery_id=lottery_id,
         )
+        if executed and (
+            callback.message.chat.id != lottery.chat_id
+            or callback.message.message_id != lottery.message_id
+        ):
+            try:
+                await callback.message.edit_text(
+                    f"💥 抽奖 <b>#{lottery.id}</b>（{html.escape(lottery.prize_title)}）已完成开奖。",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(
+                        inline_keyboard=[
+                            [
+                                InlineKeyboardButton(
+                                    text="📋 查看我的进行中抽奖",
+                                    callback_data="menu:my_lotteries",
+                                ),
+                                InlineKeyboardButton(
+                                    text="⬅️ 返回主菜单",
+                                    callback_data="menu:home",
+                                ),
+                            ]
+                        ]
+                    ),
+                )
+            except TelegramBadRequest:
+                pass
         await callback.answer("💥 已开奖！" if executed else "该抽奖已结束")
 
     @router.callback_query(F.data.startswith("lot_cancel:"))
@@ -1170,6 +1368,31 @@ def create_lottery_router(
                     text=lottery_service.format_card_html(updated, cnt),
                     parse_mode="HTML",
                     reply_markup=None,
+                )
+            except TelegramBadRequest:
+                pass
+        if (
+            callback.message.chat.id != lottery.chat_id
+            or callback.message.message_id != lottery.message_id
+        ):
+            try:
+                await callback.message.edit_text(
+                    f"⛔ 抽奖 <b>#{lottery.id}</b>（{html.escape(lottery.prize_title)}）已取消。",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(
+                        inline_keyboard=[
+                            [
+                                InlineKeyboardButton(
+                                    text="📋 查看我的进行中抽奖",
+                                    callback_data="menu:my_lotteries",
+                                ),
+                                InlineKeyboardButton(
+                                    text="⬅️ 返回主菜单",
+                                    callback_data="menu:home",
+                                ),
+                            ]
+                        ]
+                    ),
                 )
             except TelegramBadRequest:
                 pass

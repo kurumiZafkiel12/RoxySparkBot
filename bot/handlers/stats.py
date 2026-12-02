@@ -31,21 +31,31 @@ class StopwordAddState(StatesGroup):
     waiting_words = State()
 
 
-def build_rank_keyboard(current_period: str) -> InlineKeyboardMarkup:
+def build_rank_keyboard(
+    current_period: str, target_chat_id: int | None = None
+) -> InlineKeyboardMarkup:
+    suffix = f":{target_chat_id}" if target_chat_id is not None else ""
     buttons = []
     for key in ("today", "week", "month", "all"):
         label = PERIOD_LABELS[key]
         text = f"• {label} •" if key == current_period else label
-        buttons.append(InlineKeyboardButton(text=text, callback_data=f"rank:{key}"))
+        buttons.append(
+            InlineKeyboardButton(text=text, callback_data=f"rank:{key}{suffix}")
+        )
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
-def build_wc_keyboard(current_period: str) -> InlineKeyboardMarkup:
+def build_wc_keyboard(
+    current_period: str, target_chat_id: int | None = None
+) -> InlineKeyboardMarkup:
+    suffix = f":{target_chat_id}" if target_chat_id is not None else ""
     buttons = []
     for key in ("today", "week", "month"):
         label = PERIOD_LABELS[key]
         text = f"• {label} •" if key == current_period else label
-        buttons.append(InlineKeyboardButton(text=text, callback_data=f"wc:{key}"))
+        buttons.append(
+            InlineKeyboardButton(text=text, callback_data=f"wc:{key}{suffix}")
+        )
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
@@ -151,25 +161,42 @@ def create_stats_router(
         )
 
     @router.callback_query(F.data.startswith("rank:"))
-    async def cb_rank_switch(callback: CallbackQuery) -> None:
+    async def cb_rank_switch(callback: CallbackQuery, bot: Bot) -> None:
         if not callback.message or not callback.data:
             await callback.answer()
             return
-        period = callback.data.split(":", 1)[1]
+        parts = callback.data.split(":")
+        period = parts[1] if len(parts) >= 2 else ""
         if period not in PERIOD_LABELS:
             await callback.answer("无效的时间范围", show_alert=False)
             return
-        chat = callback.message.chat
+        target_chat_id: int | None = None
+        if len(parts) >= 3:
+            try:
+                target_chat_id = int(parts[2])
+            except ValueError:
+                await callback.answer("无效的群组参数")
+                return
+            if not callback.from_user or not await is_chat_admin(
+                bot, target_chat_id, callback.from_user.id
+            ):
+                await callback.answer("⛔ 无权查看该群排行", show_alert=True)
+                return
+            chat_id = target_chat_id
+            chat_title = ""
+        else:
+            chat_id = callback.message.chat.id
+            chat_title = callback.message.chat.title or ""
         text = await stats_service.format_ranking_html(
-            chat_id=chat.id,
+            chat_id=chat_id,
             period=period,
-            chat_title=chat.title or "",
+            chat_title=chat_title,
         )
         try:
             await callback.message.edit_text(
                 text,
                 parse_mode="HTML",
-                reply_markup=build_rank_keyboard(period),
+                reply_markup=build_rank_keyboard(period, target_chat_id=target_chat_id),
             )
         except TelegramBadRequest as exc:
             if "message is not modified" not in str(exc).lower():
@@ -206,39 +233,57 @@ def create_stats_router(
         )
 
     @router.callback_query(F.data.startswith("wc:"))
-    async def cb_wc_switch(callback: CallbackQuery) -> None:
+    async def cb_wc_switch(callback: CallbackQuery, bot: Bot) -> None:
         if not callback.message or not callback.data:
             await callback.answer()
             return
-        period = callback.data.split(":", 1)[1]
+        parts = callback.data.split(":")
+        period = parts[1] if len(parts) >= 2 else ""
         if period not in {"today", "week", "month"}:
             await callback.answer("无效的时间范围")
             return
-        chat = callback.message.chat
+        target_chat_id: int | None = None
+        if len(parts) >= 3:
+            try:
+                target_chat_id = int(parts[2])
+            except ValueError:
+                await callback.answer("无效的群组参数")
+                return
+            if not callback.from_user or not await is_chat_admin(
+                bot, target_chat_id, callback.from_user.id
+            ):
+                await callback.answer("⛔ 无权查看该群词云", show_alert=True)
+                return
+            chat_id = target_chat_id
+            chat_title = "群组"
+        else:
+            chat_id = callback.message.chat.id
+            chat_title = callback.message.chat.title or "本群"
         freqs, top10, label = await stats_service.get_wordcloud_data(
-            chat_id=chat.id,
+            chat_id=chat_id,
             period=period,
         )
         if not freqs:
             await callback.answer(f"{label}暂无足够词频数据", show_alert=True)
             return
         await callback.answer(f"正在生成{label}词云…")
-        title = f"{chat.title or '本群'} · {label}词云"
+        title = f"{chat_title} · {label}词云"
         png_bytes = await render_pool.run(
             render_wordcloud_png, freqs, font_manager, title
         )
         caption = stats_service.format_wordcloud_caption(
-            top10, label, chat.title or ""
+            top10, label, "" if target_chat_id is not None else (callback.message.chat.title or "")
         )
         media = InputMediaPhoto(
             media=BufferedInputFile(png_bytes, filename=f"wordcloud_{period}.png"),
             caption=caption,
             parse_mode="HTML",
         )
+        kb = build_wc_keyboard(period, target_chat_id=target_chat_id)
         try:
             await callback.message.edit_media(
                 media=media,
-                reply_markup=build_wc_keyboard(period),
+                reply_markup=kb,
             )
         except TelegramBadRequest:
             # 原消息可能是纯文本（无数据提示），改发新图
@@ -246,7 +291,7 @@ def create_stats_router(
                 photo=BufferedInputFile(png_bytes, filename=f"wordcloud_{period}.png"),
                 caption=caption,
                 parse_mode="HTML",
-                reply_markup=build_wc_keyboard(period),
+                reply_markup=kb,
             )
 
     @router.message(Command("wc_schedule"))
@@ -426,7 +471,7 @@ def create_stats_router(
             "请直接回复要屏蔽的词（支持空格或逗号分隔多个词，随时发 /cancel 取消）："
         )
 
-    @router.message(StopwordAddState.waiting_words)
+    @router.message(StopwordAddState.waiting_words, F.text, ~F.text.startswith("/"))
     async def msg_stopword_add_receive(message: Message, state: FSMContext) -> None:
         data = await state.get_data()
         if message.from_user and data.get("sw_owner_id") != message.from_user.id:

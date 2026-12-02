@@ -6,7 +6,15 @@ from typing import TYPE_CHECKING
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import ChatMemberUpdatedFilter, Command, CommandStart, IS_MEMBER, IS_NOT_MEMBER
+from aiogram.filters import (
+    ChatMemberUpdatedFilter,
+    Command,
+    CommandStart,
+    IS_MEMBER,
+    IS_NOT_MEMBER,
+    StateFilter,
+)
+from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
@@ -16,6 +24,7 @@ from aiogram.types import (
     Message,
 )
 
+from bot.handlers.lottery import render_group_lottery_panel
 from bot.handlers.stats import (
     build_rank_keyboard,
     build_schedule_keyboard,
@@ -32,17 +41,39 @@ if TYPE_CHECKING:
 
 PRIVATE_HOME_TEXT = (
     "✨ <b>RoxySparkBot · 群互动与活动控制台</b>\n\n"
-    "直接点击下方按钮即可操作，无需死记指令 👇\n\n"
-    "• <b>添加到群组</b>：一键拉入群组并授予权限\n"
-    "• <b>指定名单定时抽奖</b>：粘贴 TG ID 列表，到点自动公平开奖\n"
-    "• <b>管理我的群组</b>：在私聊里直接查看群排行、词云、发抽奖、改定时播报\n"
-    "• <b>一键贴纸</b>：在群里或私聊回复消息发 <code>/q</code>（支持 <code>/q 2~5</code>、<code>/q r</code>）\n\n"
+    "点击下方按钮直接操作，无需背指令 👇\n\n"
+    "• <b>发起抽奖</b>：创建常规群抽奖或指定 TG ID 名单定时抽奖\n"
+    "• <b>管理我的群组</b>：在私聊中查看群排行、词云、发抽奖、改定时播报\n"
+    "• <b>一键贴纸</b>：回复消息发 <code>/q</code>（支持 <code>/q 2~5</code>、<code>/q r</code>）\n\n"
     "🔒 <i>隐私说明：仅统计发言计数与聚合词频，不持久化聊天原文。</i>"
 )
 
 GROUP_HOME_TEXT = (
     "✨ <b>RoxySparkBot · 群互动控制面板</b>\n\n"
     "点击下方按钮即可直接使用本群各项互动功能 👇"
+)
+
+PRIVATE_HELP_TEXT = (
+    "📖 <b>RoxySparkBot 指令速查（私聊）</b>\n\n"
+    "• <code>/menu</code> — 打开控制台主菜单\n"
+    "• <code>/lottery</code> — 发起常规群抽奖或指定名单定时抽奖\n"
+    "• <code>/lottery_roster</code> — 直接进入指定 TG ID 名单抽奖\n"
+    "• <code>/q</code> — 回复任意消息一键生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
+    "• <code>/cancel</code> — 取消当前进行中的向导流程\n\n"
+    "💡 群排行、词云、停用词与定时播报可通过主菜单「🏘 管理我的群组」或在群内使用 <code>/menu</code> 操作。"
+)
+
+GROUP_HELP_TEXT = (
+    "📖 <b>RoxySparkBot 指令速查（群组）</b>\n\n"
+    "<b>常用互动</b>\n"
+    "• <code>/menu</code> — 打开本群按钮控制面板\n"
+    "• <code>/rank</code> — 查看本群发言排行榜（今日/本周/本月/总榜）\n"
+    "• <code>/wc</code> — 生成本群高频词云与 Top 10 热词\n"
+    "• <code>/q</code> — 回复消息生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n\n"
+    "<b>管理员指令</b>\n"
+    "• <code>/lottery</code> — 管理或发起本群抽奖 / 指定名单抽奖\n"
+    "• <code>/wc_schedule</code> — 配置定时发言榜与词云播报\n"
+    "• <code>/wc_stopword</code> — 管理本群自定义词云停用词"
 )
 
 QUOTE_HELP_TEXT = (
@@ -73,7 +104,7 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
     rows.append(
         [
             InlineKeyboardButton(
-                text="🎯 指定名单定时抽奖", callback_data="lot_roster_start"
+                text="🎰 发起抽奖", callback_data="menu:pm_lottery"
             ),
             InlineKeyboardButton(
                 text="📋 我的进行中抽奖", callback_data="menu:my_lotteries"
@@ -96,37 +127,21 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
 async def build_group_home_keyboard(
     bot: Bot, chat_id: int
 ) -> InlineKeyboardMarkup:
-    me = await bot.get_me()
+    del bot, chat_id
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(text="📊 发言排行榜", callback_data="menu:grp_rank"),
-            InlineKeyboardButton(text="☁️ 生成高频词云", callback_data="menu:grp_wc"),
-        ]
-    ]
-    if me.username:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🎰 发起群抽奖",
-                    url=f"https://t.me/{me.username}?start=lottery_{chat_id}",
-                ),
-                InlineKeyboardButton(
-                    text="🎯 指定名单抽奖",
-                    url=f"https://t.me/{me.username}?start=roster_{chat_id}",
-                ),
-            ]
-        )
-    rows.append(
+            InlineKeyboardButton(text="☁️ 高频词云", callback_data="menu:grp_wc"),
+        ],
         [
-            InlineKeyboardButton(text="⏰ 定时播报设置", callback_data="menu:grp_sched"),
-            InlineKeyboardButton(text="🚫 词云停用词", callback_data="menu:grp_sw"),
-        ]
-    )
-    rows.append(
-        [
+            InlineKeyboardButton(text="🎰 群抽奖", callback_data="menu:grp_lottery"),
             InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
-        ]
-    )
+        ],
+        [
+            InlineKeyboardButton(text="⏰ 定时播报", callback_data="menu:grp_sched"),
+            InlineKeyboardButton(text="🚫 停用词", callback_data="menu:grp_sw"),
+        ],
+    ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -160,9 +175,18 @@ def create_common_router(
         except Exception:
             pass
 
+    @router.message(StateFilter("*"), Command("cancel"))
+    async def cmd_cancel_global(message: Message, state: FSMContext) -> None:
+        if await state.get_state() is not None:
+            await state.clear()
+            await message.reply("已取消当前进行中的向导流程。")
+        else:
+            await message.reply("当前没有进行中的流程。")
+
     @router.message(CommandStart(deep_link=False))
-    @router.message(Command("menu", "help"))
-    async def cmd_home(message: Message, bot: Bot) -> None:
+    @router.message(Command("menu"))
+    async def cmd_home(message: Message, bot: Bot, state: FSMContext) -> None:
+        await state.clear()
         if message.chat.type == ChatType.PRIVATE:
             kb = await build_private_home_keyboard(bot)
             await message.reply(PRIVATE_HOME_TEXT, parse_mode="HTML", reply_markup=kb)
@@ -173,8 +197,26 @@ def create_common_router(
             kb = await build_group_home_keyboard(bot, message.chat.id)
             await message.reply(GROUP_HOME_TEXT, parse_mode="HTML", reply_markup=kb)
 
+    @router.message(Command("help"))
+    async def cmd_help(message: Message, state: FSMContext) -> None:
+        await state.clear()
+        text = (
+            PRIVATE_HELP_TEXT
+            if message.chat.type == ChatType.PRIVATE
+            else GROUP_HELP_TEXT
+        )
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ 打开主菜单", callback_data="menu:home")]
+            ]
+        )
+        await message.reply(text, parse_mode="HTML", reply_markup=kb)
+
     @router.callback_query(F.data == "menu:home")
-    async def cb_menu_home(callback: CallbackQuery, bot: Bot) -> None:
+    async def cb_menu_home(
+        callback: CallbackQuery, bot: Bot, state: FSMContext
+    ) -> None:
+        await state.clear()
         if not callback.message:
             await callback.answer()
             return
@@ -250,6 +292,19 @@ def create_common_router(
             reply_markup=build_wc_keyboard("today"),
         )
 
+    @router.callback_query(F.data == "menu:grp_lottery")
+    async def cb_grp_lottery(callback: CallbackQuery, bot: Bot) -> None:
+        if not callback.message or not callback.from_user:
+            await callback.answer()
+            return
+        chat = callback.message.chat
+        if not await is_chat_admin(bot, chat.id, callback.from_user.id):
+            await callback.answer("⛔ 仅本群管理员可发起或管理群抽奖", show_alert=True)
+            return
+        text, kb = await render_group_lottery_panel(bot, lottery_service, chat.id)
+        await callback.answer()
+        await callback.message.answer(text, parse_mode="HTML", reply_markup=kb)
+
     @router.callback_query(F.data == "menu:grp_sched")
     async def cb_grp_sched(callback: CallbackQuery, bot: Bot) -> None:
         if not callback.message or not callback.from_user:
@@ -308,11 +363,11 @@ def create_common_router(
 
         rows: list[list[InlineKeyboardButton]] = []
         if not mine:
-            text = "📋 <b>我的进行中抽奖</b>\n\n你目前没有正在进行的抽奖，点下方按钮立刻创建一个 👇"
+            text = "📋 <b>我的进行中抽奖</b>\n\n你目前没有正在进行的抽奖，点下方按钮创建一个 👇"
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text="🎯 创建指定名单定时抽奖", callback_data="lot_roster_start"
+                        text="🎰 发起抽奖", callback_data="menu:pm_lottery"
                     )
                 ]
             )
@@ -404,7 +459,6 @@ def create_common_router(
             await callback.answer("⛔ 你不是该群管理员", show_alert=True)
             return
 
-        me = await bot.get_me()
         title = f"群组 {target_cid}"
         try:
             chat_obj = await bot.get_chat(target_cid)
@@ -421,22 +475,17 @@ def create_common_router(
                 InlineKeyboardButton(
                     text="☁️ 生成该群词云", callback_data=f"menu:pm_wc:{target_cid}"
                 ),
-            ]
-        ]
-        if me.username:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text="🎰 为该群创建抽奖",
-                        url=f"https://t.me/{me.username}?start=lottery_{target_cid}",
-                    ),
-                    InlineKeyboardButton(
-                        text="🎯 为该群建名单抽奖",
-                        url=f"https://t.me/{me.username}?start=roster_{target_cid}",
-                    ),
-                ]
-            )
-        rows.append(
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🎰 创建群抽奖",
+                    callback_data=f"lotw_start:{target_cid}",
+                ),
+                InlineKeyboardButton(
+                    text="🎯 指定名单抽奖",
+                    callback_data=f"lotr_tgt:{target_cid}",
+                ),
+            ],
             [
                 InlineKeyboardButton(
                     text="⏰ 定时播报设置", callback_data=f"menu:pm_sched:{target_cid}"
@@ -444,11 +493,9 @@ def create_common_router(
                 InlineKeyboardButton(
                     text="🚫 管理停用词", callback_data=f"menu:pm_sw:{target_cid}"
                 ),
-            ]
-        )
-        rows.append(
-            [InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups")]
-        )
+            ],
+            [InlineKeyboardButton(text="⬅️ 返回群组列表", callback_data="menu:my_groups")],
+        ]
         try:
             await callback.message.edit_text(
                 f"🏘 <b>正在管理：{html.escape(title)}</b>\n\n请选择要执行的操作 👇",
@@ -468,9 +515,13 @@ def create_common_router(
         if not await is_chat_admin(bot, target_cid, callback.from_user.id):
             await callback.answer("⛔ 无权查看", show_alert=True)
             return
-        text = await stats_service.format_ranking_html(chat_id=target_cid, period="week")
+        text = await stats_service.format_ranking_html(chat_id=target_cid, period="today")
         await callback.answer()
-        await callback.message.answer(text, parse_mode="HTML")
+        await callback.message.answer(
+            text,
+            parse_mode="HTML",
+            reply_markup=build_rank_keyboard("today", target_chat_id=target_cid),
+        )
 
     @router.callback_query(F.data.startswith("menu:pm_wc:"))
     async def cb_pm_wc(callback: CallbackQuery, bot: Bot) -> None:
@@ -482,20 +533,25 @@ def create_common_router(
             await callback.answer("⛔ 无权查看", show_alert=True)
             return
         freqs, top10, label = await stats_service.get_wordcloud_data(
-            chat_id=target_cid, period="week"
+            chat_id=target_cid, period="today"
         )
         if not freqs:
-            await callback.answer("该群本周暂无足够词频数据", show_alert=True)
+            await callback.answer("该群今日暂无足够词频数据，试试切换本周/本月", show_alert=False)
+            await callback.message.answer(
+                f"☁️ 该群{label}暂无足够词频数据，可点击下方切换时间范围：",
+                reply_markup=build_wc_keyboard("today", target_chat_id=target_cid),
+            )
             return
-        await callback.answer("正在生成该群本周词云…")
+        await callback.answer("正在生成该群词云…")
         png_bytes = await render_pool.run(
             render_wordcloud_png, freqs, font_manager, f"群组 · {label}词云"
         )
         caption = stats_service.format_wordcloud_caption(top10, label)
         await callback.message.answer_photo(
-            photo=BufferedInputFile(png_bytes, filename="wordcloud_week.png"),
+            photo=BufferedInputFile(png_bytes, filename="wordcloud_today.png"),
             caption=caption,
             parse_mode="HTML",
+            reply_markup=build_wc_keyboard("today", target_chat_id=target_cid),
         )
 
     @router.callback_query(F.data.startswith("menu:pm_sched:"))

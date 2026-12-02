@@ -5,7 +5,12 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, BufferedInputFile
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    BufferedInputFile,
+)
 
 from bot.config import Config
 from bot.db import Database, LotteryRepo, StatsRepo
@@ -26,6 +31,29 @@ from bot.services.stats_service import StatsService
 from bot.services.tokenizer import Tokenizer
 
 logger = logging.getLogger(__name__)
+
+
+def build_private_commands() -> list[BotCommand]:
+    """私聊场景专属命令菜单（去除群专属命令与重复入口）。"""
+    return [
+        BotCommand(command="menu", description="打开控制台主菜单"),
+        BotCommand(command="lottery", description="发起抽奖或管理进行中的抽奖"),
+        BotCommand(command="q", description="回复消息一键生成贴纸"),
+        BotCommand(command="cancel", description="取消当前进行中的向导"),
+        BotCommand(command="help", description="查看功能与指令速查"),
+    ]
+
+
+def build_group_commands() -> list[BotCommand]:
+    """群组场景专属命令菜单（仅保留群内直接可用的核心指令）。"""
+    return [
+        BotCommand(command="menu", description="打开本群互动面板"),
+        BotCommand(command="rank", description="查看本群发言排行榜"),
+        BotCommand(command="wc", description="生成本群高频词云"),
+        BotCommand(command="lottery", description="群抽奖管理与发起"),
+        BotCommand(command="q", description="回复消息一键生成贴纸"),
+        BotCommand(command="help", description="查看功能与指令速查"),
+    ]
 
 
 async def run_bot() -> None:
@@ -128,16 +156,12 @@ async def run_bot() -> None:
     restored = await scheduler.restore_all_jobs()
     try:
         await bot.set_my_commands(
-            [
-                BotCommand(command="start", description="打开交互式主菜单"),
-                BotCommand(command="menu", description="打开群/私聊按钮面板"),
-                BotCommand(command="rank", description="查看本群发言排行榜"),
-                BotCommand(command="wc", description="生成本群高频词云"),
-                BotCommand(command="lottery", description="群管理员发起群抽奖"),
-                BotCommand(command="lottery_roster", description="指定 TG ID 名单定时抽奖"),
-                BotCommand(command="q", description="回复消息一键生成贴纸"),
-                BotCommand(command="help", description="查看全部指令说明"),
-            ]
+            build_private_commands(),
+            scope=BotCommandScopeAllPrivateChats(),
+        )
+        await bot.set_my_commands(
+            build_group_commands(),
+            scope=BotCommandScopeAllGroupChats(),
         )
     except Exception as exc:
         logger.warning("注册 Bot 命令菜单失败（不影响运行）: %s", exc)
