@@ -9,6 +9,7 @@ from aiogram.types import (
     BotCommand,
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
     BufferedInputFile,
 )
 
@@ -189,6 +190,10 @@ async def run_bot() -> None:
     scheduler.start()
     restored = await scheduler.restore_all_jobs()
     try:
+        await bot.set_my_commands(
+            build_group_commands(),
+            scope=BotCommandScopeDefault(),
+        )
         await bot.set_my_commands(
             build_private_commands(),
             scope=BotCommandScopeAllPrivateChats(),

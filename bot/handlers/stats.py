@@ -146,6 +146,28 @@ def build_stopwords_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+async def check_bot_group_visibility_warning(bot: Bot, chat_id: int) -> str:
+    """检查 Bot 在当前群是否具备读取全部普通消息的能力；若受限则返回明确提示。"""
+    try:
+        me = await bot.get_me()
+        member = await bot.get_chat_member(chat_id, me.id)
+        is_admin = member.status in {
+            ChatMemberStatus.CREATOR,
+            ChatMemberStatus.ADMINISTRATOR,
+        }
+        can_read_all = bool(getattr(me, "can_read_all_group_messages", False))
+        if not is_admin and not can_read_all:
+            return (
+                "\n\n⚠️ <b>当前受 Telegram 隐私模式限制，我收不到本群普通聊天，裸发指令也可能无响应！</b>\n"
+                "👉 解决方式（二选一）：\n"
+                "1️⃣ 让本群管理员将我设为<b>管理员</b>；\n"
+                "2️⃣ Bot 主人去 <code>@BotFather</code> 关闭 <code>Group Privacy</code>，并将我移出本群重拉一次。"
+            )
+    except Exception:
+        pass
+    return ""
+
+
 async def is_chat_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
     try:
         member = await bot.get_chat_member(chat_id, user_id)
@@ -166,7 +188,7 @@ def create_stats_router(
     router = Router(name="stats")
 
     @router.message(Command("wc", "wordcloud", "rank"))
-    async def cmd_wordcloud(message: Message) -> None:
+    async def cmd_wordcloud(message: Message, bot: Bot) -> None:
         if message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
             await message.reply("请在群组中使用 /wc 查看本群词云与活跃排行榜。")
             return
@@ -177,6 +199,9 @@ def create_stats_router(
         caption = await stats_service.format_wordcloud_report_caption(
             chat_id=message.chat.id, period="today"
         )
+        warn = await check_bot_group_visibility_warning(bot, message.chat.id)
+        if warn and len(caption) + len(warn) <= 1000:
+            caption += warn
         kb = build_wc_keyboard("today")
         if not freqs:
             await message.reply(caption, parse_mode="HTML", reply_markup=kb)

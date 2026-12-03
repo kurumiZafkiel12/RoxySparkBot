@@ -5,8 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from aiogram.enums import ChatMemberStatus
 from bot.db import StatsRepo
 from bot.handlers.common import GROUP_HOME_TEXT, PRIVATE_HOME_TEXT
+from bot.handlers.stats import check_bot_group_visibility_warning
 from bot.services.avatar_cache import AvatarCache
 from bot.services.fortune_service import format_fortune_html, generate_daily_fortune
 from bot.services.stats_service import StatsService
@@ -20,21 +22,41 @@ from bot.version import (
 
 
 def test_version_starts_at_0_0_1_and_formats_changelog():
-    assert __version__ == "0.0.7"
+    assert __version__ == "0.0.8"
     assert parse_version_tuple("0.0.9") < parse_version_tuple("0.1.0")
     assert extract_version_from_source('__version__ = "0.1.0"\n') == "0.1.0"
 
-    html_text = format_version_html(remote_version="0.0.7")
-    assert "v0.0.7" in html_text
+    html_text = format_version_html(remote_version="0.0.8")
+    assert "v0.0.8" in html_text
     assert "当前已是最新版本" in html_text
     assert "满 10 进一" in html_text
 
-    newer_html = format_version_html(remote_version="0.0.8")
-    assert "检测到新版本" in newer_html and "v0.0.8" in newer_html
+    newer_html = format_version_html(remote_version="0.0.9")
+    assert "检测到新版本" in newer_html and "v0.0.9" in newer_html
 
     # 开始菜单只标名称，不带版本号标识
     assert __version__ not in PRIVATE_HOME_TEXT
     assert __version__ not in GROUP_HOME_TEXT
+
+
+async def test_group_visibility_warning():
+    class _PrivacyOnMemberBot:
+        async def get_me(self):
+            return SimpleNamespace(id=1, can_read_all_group_messages=False)
+
+        async def get_chat_member(self, cid, uid):
+            return SimpleNamespace(status=ChatMemberStatus.MEMBER)
+
+    class _PrivacyOffMemberBot:
+        async def get_me(self):
+            return SimpleNamespace(id=1, can_read_all_group_messages=True)
+
+        async def get_chat_member(self, cid, uid):
+            return SimpleNamespace(status=ChatMemberStatus.MEMBER)
+
+    warn = await check_bot_group_visibility_warning(_PrivacyOnMemberBot(), -1001)
+    assert "Group Privacy" in warn
+    assert await check_bot_group_visibility_warning(_PrivacyOffMemberBot(), -1001) == ""
 
 
 async def test_avatar_cache_refreshes_immediately_when_avatar_changes(tmp_path: Path):

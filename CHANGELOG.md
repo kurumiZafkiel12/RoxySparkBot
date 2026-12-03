@@ -4,6 +4,11 @@ All notable changes to **RoxySparkBot** will be documented in this file.
 
 > 版本号规则：从 `0.0.1` 起步，每次有效更新 `+0.0.1`，满 10 进一（`0.0.9 -> 0.1.0`，`0.9.9 -> 1.0.0`）。
 
+## [0.0.8] - 2026-12-03
+
+### Added
+- **群可见性与隐私模式自检（`/check`）**：实时读取 Telegram `can_read_all_group_messages` 与本群成员身份；当非管理员且未关闭 `Group Privacy` 导致漏统计或裸指令无响应时，在入群欢迎、`/menu` 与 `/wc` 中自动给出明确提示，并补齐 `BotCommandScopeDefault` 指令注册。
+
 ## [0.0.7] - 2026-12-03
 
 ### Changed

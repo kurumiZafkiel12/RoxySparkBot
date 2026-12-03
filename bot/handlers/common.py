@@ -30,6 +30,7 @@ from bot.handlers.stats import (
     build_schedule_keyboard,
     build_stopwords_keyboard,
     build_wc_keyboard,
+    check_bot_group_visibility_warning,
     format_schedule_status,
     is_chat_admin,
 )
@@ -37,7 +38,7 @@ from bot.render import FontManager, RenderPool, render_wordcloud_png
 from bot.services.fortune_service import format_fortune_html, generate_daily_fortune
 from bot.services.lottery_service import LotteryService
 from bot.services.stats_service import StatsService
-from bot.version import format_version_with_check_html
+from bot.version import __version__, format_version_with_check_html
 
 if TYPE_CHECKING:
     from bot.scheduler.jobs import SchedulerManager
@@ -189,12 +190,14 @@ def create_common_router(
             event.chat.id, event.chat.title or ""
         )
         kb = await build_group_home_keyboard(bot, event.chat.id)
+        warn = await check_bot_group_visibility_warning(bot, event.chat.id)
         try:
             await bot.send_message(
                 chat_id=event.chat.id,
                 text=(
                     f"✨ <b>RoxySparkBot 已加入 {html.escape(event.chat.title or '本群')}！</b>\n\n"
-                    "点下方按钮就能直接看发言榜、生成词云、发起抽奖，无需背指令 👇"
+                    "点下方按钮就能直接看词云活跃榜、漫游速报、今日运势与抽奖活动 👇"
+                    f"{warn}"
                 ),
                 parse_mode="HTML",
                 reply_markup=kb,
@@ -223,7 +226,42 @@ def create_common_router(
                 message.chat.id, message.chat.title or ""
             )
             kb = await build_group_home_keyboard(bot, message.chat.id)
-            await message.reply(GROUP_HOME_TEXT, parse_mode="HTML", reply_markup=kb)
+            warn = await check_bot_group_visibility_warning(bot, message.chat.id)
+            await message.reply(
+                GROUP_HOME_TEXT + warn, parse_mode="HTML", reply_markup=kb
+            )
+
+    @router.message(Command("check"))
+    async def cmd_check_status(message: Message, bot: Bot) -> None:
+        me = await bot.get_me()
+        can_read_all = bool(getattr(me, "can_read_all_group_messages", False))
+        privacy_str = (
+            "✅ 已关闭（可接收全群普通消息与裸指令）"
+            if can_read_all
+            else "❌ 开启中（非管理员群内收不到普通聊天与裸指令，需去 @BotFather 关 Group Privacy）"
+        )
+        lines = [
+            "🔍 <b>RoxySparkBot 运行与权限自检</b>",
+            f"• 运行版本：<code>v{__version__}</code>",
+            f"• 全局隐私模式（Group Privacy）：{privacy_str}",
+        ]
+        if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
+            try:
+                m = await bot.get_chat_member(message.chat.id, me.id)
+                role = str(m.status.value if hasattr(m.status, "value") else m.status)
+            except Exception as exc:
+                role = f"查询失败 ({exc})"
+            start_d, end_d = stats_service.get_date_range("today")
+            users, total = await stats_service.repo.get_period_summary(
+                message.chat.id, start_d, end_d
+            )
+            lines.append(f"• 本群 Bot 身份：<code>{html.escape(role)}</code>")
+            lines.append(f"• 本群今日已统计：<b>{users}</b> 人 / <b>{total}</b> 条发言")
+            if role not in {"administrator", "creator"} and can_read_all:
+                lines.append(
+                    "\n💡 <i>提示：若刚在 @BotFather 关闭隐私模式但本群仍漏统计，请将 Bot 移出本群再重拉一次以刷新 Telegram 群缓存。</i>"
+                )
+        await message.reply("\n".join(lines), parse_mode="HTML")
 
     @router.message(Command("help"))
     async def cmd_help(message: Message, state: FSMContext) -> None:

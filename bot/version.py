@@ -8,7 +8,7 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.0.7"
+__version__ = "0.0.8"
 
 _REMOTE_VERSION_URL = (
     "https://raw.githubusercontent.com/kurumiZafkiel12/RoxySparkBot/main/bot/version.py"
@@ -19,25 +19,26 @@ _remote_cache: tuple[float, str | None] | None = None
 
 RELEASE_NOTES: list[tuple[str, str, list[str]]] = [
     (
+        "0.0.8",
+        "2026-12-03",
+        [
+            "新增 /check 群权限与隐私模式自检指令，并在无权限+未关隐私模式的群内自动提示原因",
+            "补齐 BotCommandScopeDefault 默认指令注册，提升多客户端与群组裸指令兼容性",
+        ],
+    ),
+    (
         "0.0.7",
         "2026-12-03",
         [
             "重构 /q 头像获取与缓存逻辑：优先读取 get_chat 最新主头像并按 file_unique_id 缓存，用户换头像立即同步刷新",
-            "完善群活跃榜统计覆盖：除长文本外，短回复、图片、贴纸、动图等普通发言也计入活跃榜（词云仍仅提取有效文本）",
+            "完善群活跃榜统计覆盖：短回复、图片、贴纸、动图等普通发言均计入活跃榜",
         ],
     ),
     (
         "0.0.6",
         "2026-12-03",
         [
-            "新增在线版本检测与「📜 更新日志（创建者）」专属权限（需配置 .env 的 BOT_OWNER_IDS，普通用户不可见不可触发）",
-        ],
-    ),
-    (
-        "0.0.5",
-        "2026-12-03",
-        [
-            "清理开始菜单标题与按钮上的版本号标识，仅保留 RoxySparkBot 名称",
+            "新增在线版本检测与「📜 更新日志（创建者）」专属权限（需配置 .env 的 BOT_OWNER_IDS）",
         ],
     ),
 ]
