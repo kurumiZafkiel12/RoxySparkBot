@@ -16,6 +16,7 @@ from aiogram.types import (
 from bot.config import Config
 from bot.db import AcgRepo, Database, LotteryRepo, StatsRepo
 from bot.handlers import (
+    GroupActivityMiddleware,
     create_acg_router,
     create_collector_router,
     create_common_router,
@@ -162,7 +163,8 @@ async def run_bot() -> None:
         default_timezone=config.default_timezone,
     )
 
-    # 注册路由（注意 collector 必须放在最后，避免抢占命令）
+    dp.message.outer_middleware(GroupActivityMiddleware(stats_service))
+    # 引用缓存路由放在最后，避免抢占命令与向导输入。
     dp.include_router(
         create_common_router(
             stats_service,
@@ -185,7 +187,7 @@ async def run_bot() -> None:
     dp.include_router(
         create_quote_router(quote_buffer, avatar_cache, render_pool, font_manager)
     )
-    dp.include_router(create_collector_router(stats_service, quote_buffer))
+    dp.include_router(create_collector_router(quote_buffer))
 
     scheduler.start()
     restored = await scheduler.restore_all_jobs()

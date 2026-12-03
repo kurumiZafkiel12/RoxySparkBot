@@ -22,17 +22,17 @@ from bot.version import (
 
 
 def test_version_starts_at_0_0_1_and_formats_changelog():
-    assert __version__ == "0.0.8"
+    assert __version__ == "0.0.9"
     assert parse_version_tuple("0.0.9") < parse_version_tuple("0.1.0")
     assert extract_version_from_source('__version__ = "0.1.0"\n') == "0.1.0"
 
-    html_text = format_version_html(remote_version="0.0.8")
-    assert "v0.0.8" in html_text
+    html_text = format_version_html(remote_version="0.0.9")
+    assert "v0.0.9" in html_text
     assert "当前已是最新版本" in html_text
     assert "满 10 进一" in html_text
 
-    newer_html = format_version_html(remote_version="0.0.9")
-    assert "检测到新版本" in newer_html and "v0.0.9" in newer_html
+    newer_html = format_version_html(remote_version="0.1.0")
+    assert "检测到新版本" in newer_html and "v0.1.0" in newer_html
 
     # 开始菜单只标名称，不带版本号标识
     assert __version__ not in PRIVATE_HOME_TEXT

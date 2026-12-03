@@ -8,7 +8,7 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.0.8"
+__version__ = "0.0.9"
 
 _REMOTE_VERSION_URL = (
     "https://raw.githubusercontent.com/kurumiZafkiel12/RoxySparkBot/main/bot/version.py"
@@ -18,6 +18,14 @@ _CACHE_TTL_SEC = 300
 _remote_cache: tuple[float, str | None] | None = None
 
 RELEASE_NOTES: list[tuple[str, str, list[str]]] = [
+    (
+        "0.0.9",
+        "2026-12-03",
+        [
+            "修复文件、音频、圆形视频、投票等群消息遗漏，并统计被向导处理的普通回复",
+            "按 Telegram 的消息发送时间归档活跃度，修复延迟投递跨午夜时归错日期",
+        ],
+    ),
     (
         "0.0.8",
         "2026-12-03",

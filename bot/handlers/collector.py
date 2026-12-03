@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
 
-from aiogram import F, Router
+from aiogram import BaseMiddleware, F, Router
 from aiogram.enums import ChatType
 from aiogram.types import Message
 
@@ -16,17 +18,70 @@ from bot.services.stats_service import StatsService
 
 logger = logging.getLogger(__name__)
 
+# Telegram 的入群、置顶等服务消息也走 message 事件，只统计用户发送的内容。
+USER_CONTENT_TYPES = frozenset({
+    "animation", "audio", "checklist", "contact", "dice", "document", "game",
+    "live_photo", "location", "paid_media", "photo", "poll", "rich_message",
+    "sticker", "story", "text", "venue", "video", "video_note", "voice", "widget",
+})
+
+
+class GroupActivityMiddleware(BaseMiddleware):
+    """在命令或向导处理消息前记录群活跃度。"""
+
+    def __init__(self, stats_service: StatsService) -> None:
+        self.stats_service = stats_service
+
+    async def __call__(
+        self,
+        handler: Callable[[Message, dict[str, Any]], Awaitable[Any]],
+        message: Message,
+        data: dict[str, Any],
+    ) -> Any:
+        try:
+            await self._record_activity(message)
+        except Exception:
+            logger.exception(
+                "采集发言统计失败（群 %s，消息 %s）",
+                message.chat.id,
+                message.message_id,
+            )
+        return await handler(message, data)
+
+    async def _record_activity(self, message: Message) -> None:
+        user = message.from_user
+        if (
+            message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}
+            or user is None
+            or user.is_bot
+            or message.sender_chat is not None
+        ):
+            return
+
+        text = (message.text or message.caption or "").strip()
+        if not text and message.content_type not in USER_CONTENT_TYPES:
+            return
+        recorded = await self.stats_service.record_group_activity(
+            chat_id=message.chat.id,
+            user_id=user.id,
+            display_name=user.full_name,
+            username=user.username or "",
+            text=text,
+            now=message.date,
+        )
+        if recorded:
+            await self.stats_service.repo.upsert_chat_info(
+                message.chat.id, message.chat.title or ""
+            )
+
 
 def create_collector_router(
-    stats_service: StatsService,
     quote_buffer: QuoteMessageBuffer,
 ) -> Router:
-    """低优先级被动采集器：记录群发言统计（无原文）并写入纯内存 /q 环形缓存。"""
+    """低优先级路由，将消息写入 /q 的内存环形缓存。"""
     router = Router(name="collector")
 
-    @router.message(
-        F.text | F.caption | F.photo | F.sticker | F.animation | F.video | F.voice
-    )
+    @router.message(F.text | F.caption | F.photo)
     async def on_any_message(message: Message) -> None:
         if not message.from_user or message.from_user.is_bot:
             return
@@ -34,7 +89,6 @@ def create_collector_router(
         raw_text = (message.text or message.caption or "").strip()
         photo_id = message.photo[-1].file_id if message.photo else None
 
-        # 1. 写入纯内存环形缓冲（用于 /q 2~5，不落盘；跳过以 / 开头的命令）
         if (raw_text or photo_id) and not raw_text.startswith("/"):
             reply_author = ""
             reply_text = ""
@@ -61,21 +115,5 @@ def create_collector_router(
                     photo_file_id=photo_id,
                 ),
             )
-
-        # 2. 群内活跃发言统计（含短句/图片/贴纸，词云仅对有效文本分词，不存原文）
-        if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP} and not raw_text.startswith("/"):
-            try:
-                await stats_service.repo.upsert_chat_info(
-                    message.chat.id, message.chat.title or ""
-                )
-                await stats_service.record_group_activity(
-                    chat_id=message.chat.id,
-                    user_id=message.from_user.id,
-                    display_name=message.from_user.full_name,
-                    username=message.from_user.username or "",
-                    text=raw_text,
-                )
-            except Exception as exc:
-                logger.warning("采集发言统计失败: %s", exc)
 
     return router
