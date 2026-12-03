@@ -22,6 +22,7 @@ class Config:
     emoji_font_path: str = ""
     custom_stopwords_path: str = ""
     log_level: str = "INFO"
+    owner_ids: frozenset[int] = frozenset()
 
     @classmethod
     def from_env(cls, require_token: bool = True) -> "Config":
@@ -46,6 +47,10 @@ class Config:
 
         render_concurrency = max(1, min(4, int(os.getenv("RENDER_CONCURRENCY", "2"))))
         word_retention_days = max(7, int(os.getenv("WORD_RETENTION_DAYS", "90")))
+        raw_owners = os.getenv("BOT_OWNER_IDS", "").replace("，", ",").replace(" ", ",")
+        owner_ids = frozenset(
+            int(tok) for tok in raw_owners.split(",") if tok.strip().isdigit()
+        )
 
         return cls(
             bot_token=token,
@@ -60,4 +65,5 @@ class Config:
             emoji_font_path=os.getenv("EMOJI_FONT_PATH", "").strip(),
             custom_stopwords_path=os.getenv("CUSTOM_STOPWORDS_PATH", "").strip(),
             log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",
+            owner_ids=owner_ids,
         )

@@ -4,6 +4,11 @@ All notable changes to **RoxySparkBot** will be documented in this file.
 
 > 版本号规则：从 `0.0.1` 起步，每次有效更新 `+0.0.1`，满 10 进一（`0.0.9 -> 0.1.0`，`0.9.9 -> 1.0.0`）。
 
+## [0.0.6] - 2026-12-03
+
+### Added
+- **在线版本检测与创建者专属权限**：新增 `BOT_OWNER_IDS` 环境变量配置；`/version` 与「📜 更新日志（创建者）」按钮仅对 Bot 创建者可见与可用，并自动联网检测 GitHub `main` 最新版本号（带 5 分钟缓存与超时静默降级）。
+
 ## [0.0.5] - 2026-12-03
 
 ### Changed

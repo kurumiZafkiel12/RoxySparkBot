@@ -37,7 +37,7 @@ from bot.render import FontManager, RenderPool, render_wordcloud_png
 from bot.services.fortune_service import format_fortune_html, generate_daily_fortune
 from bot.services.lottery_service import LotteryService
 from bot.services.stats_service import StatsService
-from bot.version import format_version_html
+from bot.version import format_version_with_check_html
 
 if TYPE_CHECKING:
     from bot.scheduler.jobs import SchedulerManager
@@ -94,7 +94,9 @@ QUOTE_HELP_TEXT = (
 )
 
 
-async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
+async def build_private_home_keyboard(
+    bot: Bot, *, is_owner: bool = False
+) -> InlineKeyboardMarkup:
     me = await bot.get_me()
     rows: list[list[InlineKeyboardButton]] = []
     if me.username:
@@ -130,16 +132,15 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
             ),
         ]
     )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="🔮 今日运势", callback_data="menu:fortune"
-            ),
-            InlineKeyboardButton(
-                text="📦 版本更新", callback_data="menu:version"
-            ),
-        ]
-    )
+    last_row = [
+        InlineKeyboardButton(text="🔮 今日运势", callback_data="menu:fortune"),
+        InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
+    ]
+    rows.append(last_row)
+    if is_owner:
+        rows.append(
+            [InlineKeyboardButton(text="📜 更新日志（创建者）", callback_data="menu:version")]
+        )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -162,7 +163,6 @@ async def build_group_home_keyboard(
         ],
         [
             InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
-            InlineKeyboardButton(text="📦 版本更新", callback_data="menu:version"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -174,8 +174,12 @@ def create_common_router(
     render_pool: RenderPool,
     font_manager: FontManager,
     scheduler: "SchedulerManager",
+    owner_ids: frozenset[int] = frozenset(),
 ) -> Router:
     router = Router(name="common")
+
+    def _is_owner(user_id: int | None) -> bool:
+        return user_id is not None and user_id in owner_ids
 
     @router.my_chat_member(ChatMemberUpdatedFilter(IS_NOT_MEMBER >> IS_MEMBER))
     async def on_added_to_group(event: ChatMemberUpdated, bot: Bot) -> None:
@@ -211,7 +215,8 @@ def create_common_router(
     async def cmd_home(message: Message, bot: Bot, state: FSMContext) -> None:
         await state.clear()
         if message.chat.type == ChatType.PRIVATE:
-            kb = await build_private_home_keyboard(bot)
+            uid = message.from_user.id if message.from_user else None
+            kb = await build_private_home_keyboard(bot, is_owner=_is_owner(uid))
             await message.reply(PRIVATE_HOME_TEXT, parse_mode="HTML", reply_markup=kb)
         else:
             await stats_service.repo.upsert_chat_info(
@@ -237,7 +242,12 @@ def create_common_router(
 
     @router.message(Command("version"))
     async def cmd_version(message: Message) -> None:
-        await message.reply(format_version_html(), parse_mode="HTML")
+        uid = message.from_user.id if message.from_user else None
+        if not _is_owner(uid):
+            await message.reply("⛔ 仅 Bot 创建者可查看版本更新与检测。")
+            return
+        text = await format_version_with_check_html()
+        await message.reply(text, parse_mode="HTML")
 
     @router.message(Command("fortune"))
     async def cmd_fortune(message: Message) -> None:
@@ -256,6 +266,12 @@ def create_common_router(
         if not callback.message:
             await callback.answer()
             return
+        uid = callback.from_user.id if callback.from_user else None
+        if not _is_owner(uid):
+            await callback.answer("⛔ 仅 Bot 创建者可查看版本更新", show_alert=True)
+            return
+        await callback.answer("正在核对最新版本…")
+        text = await format_version_with_check_html()
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [InlineKeyboardButton(text="⬅️ 返回主菜单", callback_data="menu:home")]
@@ -263,11 +279,10 @@ def create_common_router(
         )
         try:
             await callback.message.edit_text(
-                format_version_html(), parse_mode="HTML", reply_markup=kb
+                text, parse_mode="HTML", reply_markup=kb
             )
         except TelegramBadRequest:
             pass
-        await callback.answer()
 
     @router.callback_query(F.data == "menu:fortune")
     async def cb_fortune(callback: CallbackQuery) -> None:
@@ -292,7 +307,8 @@ def create_common_router(
             await callback.answer()
             return
         if callback.message.chat.type == ChatType.PRIVATE:
-            kb = await build_private_home_keyboard(bot)
+            uid = callback.from_user.id if callback.from_user else None
+            kb = await build_private_home_keyboard(bot, is_owner=_is_owner(uid))
             text = PRIVATE_HOME_TEXT
         else:
             kb = await build_group_home_keyboard(bot, callback.message.chat.id)

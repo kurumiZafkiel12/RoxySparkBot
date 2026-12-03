@@ -59,7 +59,6 @@ def build_group_commands() -> list[BotCommand]:
         BotCommand(command="lottery", description="发起或查看本群抽奖活动"),
         BotCommand(command="menu", description="打开本群互动面板"),
         BotCommand(command="help", description="查看指令速查与重算说明"),
-        BotCommand(command="version", description="查看当前版本与更新日志"),
     ]
 
 
@@ -165,7 +164,12 @@ async def run_bot() -> None:
     # 注册路由（注意 collector 必须放在最后，避免抢占命令）
     dp.include_router(
         create_common_router(
-            stats_service, lottery_service, render_pool, font_manager, scheduler
+            stats_service,
+            lottery_service,
+            render_pool,
+            font_manager,
+            scheduler,
+            owner_ids=config.owner_ids,
         )
     )
     dp.include_router(

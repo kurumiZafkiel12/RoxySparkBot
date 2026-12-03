@@ -1,42 +1,103 @@
 from __future__ import annotations
 
-__version__ = "0.0.5"
+import logging
+import re
+import time
+
+import aiohttp
+
+logger = logging.getLogger(__name__)
+
+__version__ = "0.0.6"
+
+_REMOTE_VERSION_URL = (
+    "https://raw.githubusercontent.com/kurumiZafkiel12/RoxySparkBot/main/bot/version.py"
+)
+_VERSION_RE = re.compile(r'__version__\s*=\s*["\'](\d+\.\d+\.\d+)["\']')
+_CACHE_TTL_SEC = 300
+_remote_cache: tuple[float, str | None] | None = None
 
 RELEASE_NOTES: list[tuple[str, str, list[str]]] = [
+    (
+        "0.0.6",
+        "2026-12-03",
+        [
+            "新增在线版本检测与「📜 更新日志（创建者）」专属权限（需配置 .env 的 BOT_OWNER_IDS，普通用户不可见不可触发）",
+        ],
+    ),
     (
         "0.0.5",
         "2026-12-03",
         [
-            "清理开始菜单标题与按钮上的版本号标识，仅保留 RoxySparkBot 名称与「📦 版本更新」入口（版本详情统一在 /version 查看）",
+            "清理开始菜单标题与按钮上的版本号标识，仅保留 RoxySparkBot 名称",
         ],
     ),
     (
         "0.0.4",
         "2026-12-03",
         [
-            "新增「🎮 漫游速报与定时推送」（/acg 及主菜单按钮）：支持每日新番（Bangumi）、热门漫画、Steam 中文特惠与 Epic 喜加一",
-            "支持群组与私聊按分类自由勾选（动漫/漫画/游戏）及多档定时推送，重启自动恢复",
+            "新增「🎮 漫游速报与定时推送」（/acg）：每日新番（Bangumi）、热门漫画、Steam 中文特惠与 Epic 喜加一，支持分类勾选与多档定时推送",
             "内置 15 分钟内存缓存、单源超时容错隔离与 SQLite 4MB 低内存页缓存优化",
-        ],
-    ),
-    (
-        "0.0.3",
-        "2026-12-03",
-        [
-            "合并「词云」与「发言排行榜」为统一单条图文卡片，支持 今日/本周/本月/总榜 4 档切换（/rank 自动兼容）",
-            "恢复拉群链接的管理员权限勾选，确保正常读取群聊统计词云与显示群头衔（不做群管）",
         ],
     ),
 ]
 
 
-def format_version_html() -> str:
-    """格式化当前版本与近期更新日志（HTML）。"""
-    lines = [f"✨ <b>RoxySparkBot v{__version__}</b>", ""]
+def parse_version_tuple(version_str: str) -> tuple[int, int, int]:
+    parts = version_str.strip().lstrip("vV").split(".")
+    if len(parts) != 3:
+        return (0, 0, 0)
+    try:
+        return (int(parts[0]), int(parts[1]), int(parts[2]))
+    except ValueError:
+        return (0, 0, 0)
+
+
+def extract_version_from_source(source: str) -> str | None:
+    m = _VERSION_RE.search(source)
+    return m.group(1) if m else None
+
+
+async def fetch_remote_latest_version() -> str | None:
+    """从 GitHub main 分支检测最新版本号（带 5 分钟缓存，失败静默返回 None）。"""
+    global _remote_cache
+    now = time.monotonic()
+    if _remote_cache is not None and now - _remote_cache[0] <= _CACHE_TTL_SEC:
+        return _remote_cache[1]
+    try:
+        timeout = aiohttp.ClientTimeout(total=5, connect=3)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(_REMOTE_VERSION_URL) as resp:
+                if resp.status == 200:
+                    ver = extract_version_from_source(await resp.text())
+                    _remote_cache = (now, ver)
+                    return ver
+    except Exception as exc:
+        logger.debug("检测 GitHub 最新版本失败（忽略）: %s", exc)
+    return None
+
+
+def format_version_html(remote_version: str | None = None) -> str:
+    """格式化当前版本、远端更新检测状态与近期更新日志（HTML）。"""
+    lines = [f"✨ <b>RoxySparkBot v{__version__}</b>"]
+    if remote_version:
+        if parse_version_tuple(remote_version) > parse_version_tuple(__version__):
+            lines.append(
+                f"🆕 检测到新版本 <b>v{remote_version}</b>，VPS 执行 "
+                "<code>cd /root/RoxySparkBot && bash scripts/upgrade.sh</code> 即可升级"
+            )
+        else:
+            lines.append(f"✅ 当前已是最新版本（GitHub main: v{remote_version}）")
+    lines.append("")
     for ver, date_str, items in RELEASE_NOTES[:3]:
         lines.append(f"📦 <b>v{ver}</b>（{date_str}）")
         for item in items:
             lines.append(f"  • {item}")
         lines.append("")
-    lines.append("💡 <i>版本规则：从 0.0.1 起步，每次 +0.0.1、满 10 进一；升级后发 /version 即可核对。</i>")
+    lines.append("💡 <i>版本规则：从 0.0.1 起步，每次 +0.0.1、满 10 进一。</i>")
     return "\n".join(lines).strip()
+
+
+async def format_version_with_check_html() -> str:
+    remote_ver = await fetch_remote_latest_version()
+    return format_version_html(remote_version=remote_ver)

@@ -42,12 +42,13 @@ def test_scoped_bot_commands_have_no_duplicates():
         private_cmds
     )
 
-    # 群组命令应以合并后的 /wc 与 /acg 置顶，不再重复列出 /rank
+    # 群组命令应以合并后的 /wc 与 /acg 置顶，不暴露仅创建者可用的 /version
     assert group_cmds[:5] == ["wc", "acg", "fortune", "q", "lottery"]
     assert "start" not in group_cmds
     assert "rank" not in group_cmds
+    assert "version" not in group_cmds
     assert "lottery_roster" not in group_cmds
-    assert {"menu", "wc", "acg", "fortune", "lottery", "q", "version", "help"} == set(
+    assert {"menu", "wc", "acg", "fortune", "lottery", "q", "help"} == set(
         group_cmds
     )
 
@@ -58,16 +59,18 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     grp_kb = await build_group_home_keyboard(bot, -100123456)
     grp_buttons = [btn for row in grp_kb.inline_keyboard for btn in row]
     grp_callbacks = [btn.callback_data for btn in grp_buttons]
-    assert len(grp_buttons) == 8
+    assert len(grp_buttons) == 7
     assert len(grp_callbacks) == len(set(grp_callbacks))
     assert all(btn.url is None for btn in grp_buttons)
     assert "menu:grp_wc" in grp_callbacks
     assert "menu:grp_rank" not in grp_callbacks
+    assert "menu:version" not in grp_callbacks
     assert "acg:view:anime" in grp_callbacks
     assert "menu:grp_lottery" in grp_callbacks
     assert "menu:fortune" in grp_callbacks
 
-    pm_kb = await build_private_home_keyboard(bot)
+    # 普通用户私聊看不到更新日志按钮
+    pm_kb = await build_private_home_keyboard(bot, is_owner=False)
     pm_buttons = [btn for row in pm_kb.inline_keyboard for btn in row]
     pm_keys = [btn.callback_data or btn.url for btn in pm_buttons]
     assert len(pm_buttons) == 7
@@ -75,7 +78,16 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     assert "menu:pm_lottery" in pm_keys
     assert "acg:view:anime" in pm_keys
     assert "menu:fortune" in pm_keys
-    assert "menu:version" in pm_keys
+    assert "menu:version" not in pm_keys
+
+    # 创建者私聊可见更新日志按钮
+    owner_kb = await build_private_home_keyboard(bot, is_owner=True)
+    owner_keys = [
+        btn.callback_data or btn.url
+        for row in owner_kb.inline_keyboard
+        for btn in row
+    ]
+    assert "menu:version" in owner_keys
 
     # 拉群按钮保留必要管理员权限勾选，确保免受 Privacy Mode 限制
     add_btn = pm_buttons[0]
