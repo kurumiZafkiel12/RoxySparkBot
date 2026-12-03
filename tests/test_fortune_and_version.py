@@ -3,15 +3,19 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from bot.handlers.common import GROUP_HOME_TEXT, PRIVATE_HOME_TEXT
 from bot.services.fortune_service import format_fortune_html, generate_daily_fortune
 from bot.version import __version__, format_version_html
 
 
 def test_version_starts_at_0_0_1_and_formats_changelog():
-    assert __version__ == "0.0.4"
+    assert __version__ == "0.0.5"
     html_text = format_version_html()
-    assert "v0.0.4" in html_text
+    assert "v0.0.5" in html_text
     assert "满 10 进一" in html_text
+    # 开始菜单只标名称，不带版本号标识
+    assert __version__ not in PRIVATE_HOME_TEXT
+    assert __version__ not in GROUP_HOME_TEXT
 
 
 def test_daily_fortune_is_deterministic_per_user_per_day():

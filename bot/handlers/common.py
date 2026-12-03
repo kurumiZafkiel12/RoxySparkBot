@@ -37,13 +37,13 @@ from bot.render import FontManager, RenderPool, render_wordcloud_png
 from bot.services.fortune_service import format_fortune_html, generate_daily_fortune
 from bot.services.lottery_service import LotteryService
 from bot.services.stats_service import StatsService
-from bot.version import __version__, format_version_html
+from bot.version import format_version_html
 
 if TYPE_CHECKING:
     from bot.scheduler.jobs import SchedulerManager
 
 PRIVATE_HOME_TEXT = (
-    f"✨ <b>RoxySparkBot v{__version__} · 群互动与活动控制台</b>\n\n"
+    "✨ <b>RoxySparkBot · 群互动与活动控制台</b>\n\n"
     "专注群聊互动、漫游速报与活动玩法（不做群管），点下方按钮直接开玩 👇\n\n"
     "• <b>漫游速报</b>：每日新番放送、热门漫画、Steam 特惠与 Epic 喜加一，支持定时推送\n"
     "• <b>发起抽奖</b>：支持常规群抽奖、活跃榜前 N 名抽奖、指定 TG ID 名单抽奖\n"
@@ -53,12 +53,12 @@ PRIVATE_HOME_TEXT = (
 )
 
 GROUP_HOME_TEXT = (
-    f"✨ <b>RoxySparkBot v{__version__} · 群互动面板</b>\n\n"
+    "✨ <b>RoxySparkBot · 群互动面板</b>\n\n"
     "点下方按钮即可使用词云活跃榜、漫游速报、今日运势与抽奖活动 👇"
 )
 
 PRIVATE_HELP_TEXT = (
-    f"📖 <b>RoxySparkBot v{__version__} 指令速查（私聊）</b>\n\n"
+    "📖 <b>RoxySparkBot 指令速查（私聊）</b>\n\n"
     "• <code>/menu</code> — 打开控制台主菜单\n"
     "• <code>/acg</code> — 查看或订阅动漫新番 / 热门漫画 / 游戏特惠与喜加一\n"
     "• <code>/lottery</code> — 发起抽奖（常规群抽奖 / 活跃榜抽奖 / 指定名单抽奖）\n"
@@ -70,7 +70,7 @@ PRIVATE_HELP_TEXT = (
 )
 
 GROUP_HELP_TEXT = (
-    f"📖 <b>RoxySparkBot v{__version__} 指令速查（群组）</b>\n\n"
+    "📖 <b>RoxySparkBot 指令速查（群组）</b>\n\n"
     "<b>群聊互动</b>\n"
     "• <code>/wc</code> — 查看本群圆形词云与活跃排行榜（今日 / 本周 / 本月 / 总榜，兼容 <code>/rank</code>）\n"
     "• <code>/acg</code> — 查看或定时推送动漫新番 / 热门漫画 / 游戏特惠与喜加一\n"
@@ -136,7 +136,7 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
                 text="🔮 今日运势", callback_data="menu:fortune"
             ),
             InlineKeyboardButton(
-                text=f"📦 版本 v{__version__}", callback_data="menu:version"
+                text="📦 版本更新", callback_data="menu:version"
             ),
         ]
     )
@@ -162,7 +162,7 @@ async def build_group_home_keyboard(
         ],
         [
             InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
-            InlineKeyboardButton(text=f"📦 版本 v{__version__}", callback_data="menu:version"),
+            InlineKeyboardButton(text="📦 版本更新", callback_data="menu:version"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
