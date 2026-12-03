@@ -87,6 +87,37 @@ class StatsService:
         )
         return True
 
+    async def record_group_activity(
+        self,
+        *,
+        chat_id: int,
+        user_id: int,
+        display_name: str,
+        username: str,
+        text: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        """采集群内任意非命令发言（含短句、图片、贴纸等）计入活跃榜；词频仅对有效文本分词。"""
+        stripped = (text or "").strip()
+        if stripped.startswith("/"):
+            return False
+        tz = self._get_tz()
+        current = now.astimezone(tz) if now else datetime.now(tz)
+        stat_date = current.date().isoformat()
+        words: list[str] = []
+        if self.tokenizer.is_eligible_message(stripped):
+            extra_stops = await self.repo.list_chat_stopwords(chat_id)
+            words = [w for w in self.tokenizer.tokenize(stripped) if w not in extra_stops]
+        await self.repo.record_message(
+            chat_id=chat_id,
+            user_id=user_id,
+            display_name=display_name[:64],
+            username=username[:64],
+            stat_date=stat_date,
+            words=words,
+        )
+        return True
+
     async def get_ranking(
         self,
         chat_id: int,

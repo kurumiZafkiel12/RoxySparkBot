@@ -24,18 +24,18 @@ def create_collector_router(
     """低优先级被动采集器：记录群发言统计（无原文）并写入纯内存 /q 环形缓存。"""
     router = Router(name="collector")
 
-    @router.message(F.text | F.caption | F.photo)
+    @router.message(
+        F.text | F.caption | F.photo | F.sticker | F.animation | F.video | F.voice
+    )
     async def on_any_message(message: Message) -> None:
         if not message.from_user or message.from_user.is_bot:
             return
 
         raw_text = (message.text or message.caption or "").strip()
         photo_id = message.photo[-1].file_id if message.photo else None
-        if not raw_text and not photo_id:
-            return
 
         # 1. 写入纯内存环形缓冲（用于 /q 2~5，不落盘；跳过以 / 开头的命令）
-        if not raw_text.startswith("/"):
+        if (raw_text or photo_id) and not raw_text.startswith("/"):
             reply_author = ""
             reply_text = ""
             if message.reply_to_message:
@@ -62,18 +62,18 @@ def create_collector_router(
                 ),
             )
 
-        # 2. 群内普通文本消息统计（不存原文，仅聚合计数与词频）
-        if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP} and message.text:
+        # 2. 群内活跃发言统计（含短句/图片/贴纸，词云仅对有效文本分词，不存原文）
+        if message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP} and not raw_text.startswith("/"):
             try:
                 await stats_service.repo.upsert_chat_info(
                     message.chat.id, message.chat.title or ""
                 )
-                await stats_service.record_text_message(
+                await stats_service.record_group_activity(
                     chat_id=message.chat.id,
                     user_id=message.from_user.id,
                     display_name=message.from_user.full_name,
                     username=message.from_user.username or "",
-                    text=message.text,
+                    text=raw_text,
                 )
             except Exception as exc:
                 logger.warning("采集发言统计失败: %s", exc)

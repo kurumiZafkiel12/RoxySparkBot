@@ -4,6 +4,12 @@ All notable changes to **RoxySparkBot** will be documented in this file.
 
 > 版本号规则：从 `0.0.1` 起步，每次有效更新 `+0.0.1`，满 10 进一（`0.0.9 -> 0.1.0`，`0.9.9 -> 1.0.0`）。
 
+## [0.0.7] - 2026-12-03
+
+### Changed
+- **重构 `/q` 头像获取与缓存逻辑**：优先通过 `bot.get_chat(user_id)` 读取最新生效主头像并按 `file_unique_id` 缓存，用户更换头像后立即抓取最新图并清理旧缓存，不再受 24 小时旧图缓存影响。
+- **扩展群活跃榜统计覆盖**：`collector` 与 `StatsService.record_group_activity` 支持将短回复、图片、贴纸、动图等非命令发言计入活跃榜（词云依然仅提取有效文本分词）。
+
 ## [0.0.6] - 2026-12-03
 
 ### Added

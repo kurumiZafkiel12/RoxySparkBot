@@ -8,7 +8,7 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.0.6"
+__version__ = "0.0.7"
 
 _REMOTE_VERSION_URL = (
     "https://raw.githubusercontent.com/kurumiZafkiel12/RoxySparkBot/main/bot/version.py"
@@ -18,6 +18,14 @@ _CACHE_TTL_SEC = 300
 _remote_cache: tuple[float, str | None] | None = None
 
 RELEASE_NOTES: list[tuple[str, str, list[str]]] = [
+    (
+        "0.0.7",
+        "2026-12-03",
+        [
+            "重构 /q 头像获取与缓存逻辑：优先读取 get_chat 最新主头像并按 file_unique_id 缓存，用户换头像立即同步刷新",
+            "完善群活跃榜统计覆盖：除长文本外，短回复、图片、贴纸、动图等普通发言也计入活跃榜（词云仍仅提取有效文本）",
+        ],
+    ),
     (
         "0.0.6",
         "2026-12-03",
@@ -30,14 +38,6 @@ RELEASE_NOTES: list[tuple[str, str, list[str]]] = [
         "2026-12-03",
         [
             "清理开始菜单标题与按钮上的版本号标识，仅保留 RoxySparkBot 名称",
-        ],
-    ),
-    (
-        "0.0.4",
-        "2026-12-03",
-        [
-            "新增「🎮 漫游速报与定时推送」（/acg）：每日新番（Bangumi）、热门漫画、Steam 中文特惠与 Epic 喜加一，支持分类勾选与多档定时推送",
-            "内置 15 分钟内存缓存、单源超时容错隔离与 SQLite 4MB 低内存页缓存优化",
         ],
     ),
 ]
