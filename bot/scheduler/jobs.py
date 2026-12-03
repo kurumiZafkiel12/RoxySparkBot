@@ -10,6 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from bot.db.acg_repo import AcgRepo, AcgSubscription
 from bot.db.lottery_repo import LotteryRecord, LotteryRepo
 from bot.db.stats_repo import ChatSchedule, StatsRepo
 from bot.services.lottery_service import is_lottery_due
@@ -28,13 +29,17 @@ class SchedulerManager:
         on_send_scheduled_report: Callable[[int, str], Awaitable[None]],
         on_draw_lottery: Callable[[int], Awaitable[None]],
         on_cleanup_words: Callable[[], Awaitable[None]] | None = None,
+        acg_repo: AcgRepo | None = None,
+        on_send_acg_digest: Callable[[int], Awaitable[None]] | None = None,
         default_timezone: str = "Asia/Shanghai",
     ) -> None:
         self.stats_repo = stats_repo
         self.lottery_repo = lottery_repo
+        self.acg_repo = acg_repo
         self.on_send_scheduled_report = on_send_scheduled_report
         self.on_draw_lottery = on_draw_lottery
         self.on_cleanup_words = on_cleanup_words
+        self.on_send_acg_digest = on_send_acg_digest
         self.default_timezone = default_timezone
         self.scheduler = AsyncIOScheduler(timezone=ZoneInfo(default_timezone))
 
@@ -61,6 +66,45 @@ class SchedulerManager:
     @staticmethod
     def _lottery_job_id(lottery_id: int) -> str:
         return f"lottery_draw:{lottery_id}"
+
+    @staticmethod
+    def _acg_job_id(chat_id: int) -> str:
+        return f"acg_push:{chat_id}"
+
+    def sync_acg_job(self, sub: AcgSubscription) -> None:
+        job_id = self._acg_job_id(sub.chat_id)
+        if self.scheduler.get_job(job_id):
+            self.scheduler.remove_job(job_id)
+
+        if (
+            self.on_send_acg_digest is None
+            or sub.schedule_type == "off"
+            or not sub.enabled_categories
+        ):
+            return
+
+        try:
+            tz = ZoneInfo(sub.timezone)
+        except Exception:
+            tz = ZoneInfo(self.default_timezone)
+
+        if sub.schedule_type == "daily":
+            trigger = CronTrigger(hour=sub.hour, minute=sub.minute, timezone=tz)
+        elif sub.schedule_type == "interval":
+            hours = max(1, min(24, int(sub.hour or 6)))
+            trigger = IntervalTrigger(hours=hours, timezone=tz)
+        else:
+            return
+
+        self.scheduler.add_job(
+            self.on_send_acg_digest,
+            trigger=trigger,
+            args=[sub.chat_id],
+            id=job_id,
+            replace_existing=True,
+            misfire_grace_time=1800,
+        )
+        logger.info("已同步群/私聊 %s 漫游速报定时任务: %s", sub.chat_id, sub.schedule_type)
 
     def sync_chat_wordcloud_job(self, sched: ChatSchedule) -> None:
         job_id = self._wc_job_id(sched.chat_id)
@@ -134,6 +178,7 @@ class SchedulerManager:
         current = now or datetime.now(timezone.utc)
         summary = {
             "wc_schedules_restored": 0,
+            "acg_schedules_restored": 0,
             "lotteries_scheduled": 0,
             "lotteries_drawn_immediately": 0,
         }
@@ -141,6 +186,11 @@ class SchedulerManager:
         for sched in await self.stats_repo.list_active_schedules():
             self.sync_chat_wordcloud_job(sched)
             summary["wc_schedules_restored"] += 1
+
+        if self.acg_repo is not None and self.on_send_acg_digest is not None:
+            for sub in await self.acg_repo.list_active_subscriptions():
+                self.sync_acg_job(sub)
+                summary["acg_schedules_restored"] += 1
 
         active_lotteries = await self.lottery_repo.list_active_lotteries()
         for lot in active_lotteries:

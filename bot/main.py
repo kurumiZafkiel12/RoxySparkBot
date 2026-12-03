@@ -13,8 +13,9 @@ from aiogram.types import (
 )
 
 from bot.config import Config
-from bot.db import Database, LotteryRepo, StatsRepo
+from bot.db import AcgRepo, Database, LotteryRepo, StatsRepo
 from bot.handlers import (
+    create_acg_router,
     create_collector_router,
     create_common_router,
     create_lottery_router,
@@ -24,6 +25,7 @@ from bot.handlers import (
 )
 from bot.render import FontManager, RenderPool, render_wordcloud_png
 from bot.scheduler import SchedulerManager
+from bot.services.acg_service import AcgService
 from bot.services.avatar_cache import AvatarCache
 from bot.services.lottery_service import ButtonRefreshThrottler, LotteryService
 from bot.services.quote_buffer import QuoteMessageBuffer
@@ -37,6 +39,7 @@ def build_private_commands() -> list[BotCommand]:
     """私聊场景专属命令菜单（按高频操作排序）。"""
     return [
         BotCommand(command="menu", description="打开控制台主菜单"),
+        BotCommand(command="acg", description="动漫新番 / 热门漫画 / 游戏特惠与喜加一"),
         BotCommand(command="lottery", description="发起抽奖（群抽奖/活跃榜/指定名单）"),
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
@@ -50,6 +53,7 @@ def build_group_commands() -> list[BotCommand]:
     """群组场景专属命令菜单（词云与活跃榜合一，高频互动前置）。"""
     return [
         BotCommand(command="wc", description="查看本群词云与活跃排行榜"),
+        BotCommand(command="acg", description="动漫新番 / 热门漫画 / 游戏特惠与喜加一"),
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
         BotCommand(command="lottery", description="发起或查看本群抽奖活动"),
@@ -70,11 +74,13 @@ async def run_bot() -> None:
     await db.connect()
     stats_repo = StatsRepo(db)
     lottery_repo = LotteryRepo(db)
+    acg_repo = AcgRepo(db)
 
     tokenizer = Tokenizer(custom_stopwords_path=config.custom_stopwords_path)
     stats_service = StatsService(
         stats_repo, tokenizer, default_timezone=config.default_timezone
     )
+    acg_service = AcgService(default_timezone=config.default_timezone)
     lottery_service = LotteryService(lottery_repo, stats_service)
     throttler = ButtonRefreshThrottler(min_interval_sec=3.5)
     quote_buffer = QuoteMessageBuffer(max_chats=500, maxlen_per_chat=200)
@@ -125,12 +131,34 @@ async def run_bot() -> None:
         if deleted:
             logger.info("已清理过期词频记录 %s 条", deleted)
 
+    async def on_send_acg_digest(chat_id: int) -> None:
+        try:
+            sub = await acg_repo.get_subscription(
+                chat_id, default_tz=config.default_timezone
+            )
+            cats = sub.enabled_categories
+            if not cats:
+                return
+            html_text = await acg_service.build_digest_html(cats)
+            if not html_text:
+                return
+            await bot.send_message(
+                chat_id=chat_id,
+                text=html_text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            logger.warning("群/私聊 %s 漫游速报定时推送失败: %s", chat_id, exc)
+
     scheduler = SchedulerManager(
         stats_repo=stats_repo,
         lottery_repo=lottery_repo,
+        acg_repo=acg_repo,
         on_send_scheduled_report=on_send_scheduled_report,
         on_draw_lottery=on_draw_lottery,
         on_cleanup_words=on_cleanup_words,
+        on_send_acg_digest=on_send_acg_digest,
         default_timezone=config.default_timezone,
     )
 
@@ -143,6 +171,7 @@ async def run_bot() -> None:
     dp.include_router(
         create_stats_router(stats_service, render_pool, font_manager, scheduler)
     )
+    dp.include_router(create_acg_router(acg_repo, acg_service, scheduler))
     dp.include_router(
         create_lottery_router(
             lottery_service, throttler, scheduler, config.default_timezone

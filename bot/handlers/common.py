@@ -44,21 +44,23 @@ if TYPE_CHECKING:
 
 PRIVATE_HOME_TEXT = (
     f"✨ <b>RoxySparkBot v{__version__} · 群互动与活动控制台</b>\n\n"
-    "专注群聊互动与活动玩法（不涉及群管），点下方按钮直接开玩 👇\n\n"
+    "专注群聊互动、漫游速报与活动玩法（不做群管），点下方按钮直接开玩 👇\n\n"
+    "• <b>漫游速报</b>：每日新番放送、热门漫画、Steam 特惠与 Epic 喜加一，支持定时推送\n"
     "• <b>发起抽奖</b>：支持常规群抽奖、活跃榜前 N 名抽奖、指定 TG ID 名单抽奖\n"
-    "• <b>我的群组</b>：远程查看群排行、生成圆形词云、发起抽奖与配置播报\n"
+    "• <b>我的群组</b>：远程查看词云与活跃榜、发起抽奖与配置播报\n"
     "• <b>趣味互动</b>：回复消息发 <code>/q</code> 做贴纸，发 <code>/fortune</code> 测今日运势\n\n"
     "🔒 <i>隐私说明：仅统计发言计数与聚合词频，不持久化聊天原文。</i>"
 )
 
 GROUP_HOME_TEXT = (
     f"✨ <b>RoxySparkBot v{__version__} · 群互动面板</b>\n\n"
-    "点下方按钮即可使用本群排行、词云、今日运势与抽奖活动 👇"
+    "点下方按钮即可使用词云活跃榜、漫游速报、今日运势与抽奖活动 👇"
 )
 
 PRIVATE_HELP_TEXT = (
     f"📖 <b>RoxySparkBot v{__version__} 指令速查（私聊）</b>\n\n"
     "• <code>/menu</code> — 打开控制台主菜单\n"
+    "• <code>/acg</code> — 查看或订阅动漫新番 / 热门漫画 / 游戏特惠与喜加一\n"
     "• <code>/lottery</code> — 发起抽奖（常规群抽奖 / 活跃榜抽奖 / 指定名单抽奖）\n"
     "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
     "• <code>/q</code> — 回复任意消息一键生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
@@ -71,6 +73,7 @@ GROUP_HELP_TEXT = (
     f"📖 <b>RoxySparkBot v{__version__} 指令速查（群组）</b>\n\n"
     "<b>群聊互动</b>\n"
     "• <code>/wc</code> — 查看本群圆形词云与活跃排行榜（今日 / 本周 / 本月 / 总榜，兼容 <code>/rank</code>）\n"
+    "• <code>/acg</code> — 查看或定时推送动漫新番 / 热门漫画 / 游戏特惠与喜加一\n"
     "• <code>/fortune</code> — 抽取今日运势（每人每日一签）\n"
     "• <code>/q</code> — 回复消息生成气泡贴纸（支持 <code>/q 2~5</code>、<code>/q r</code>）\n"
     "• <code>/lottery</code> — 发起或查看本群抽奖（常规 / 活跃榜前 N 名 / 指定名单）\n"
@@ -123,14 +126,14 @@ async def build_private_home_keyboard(bot: Bot) -> InlineKeyboardMarkup:
                 text="🏘 我的群组", callback_data="menu:my_groups"
             ),
             InlineKeyboardButton(
-                text="🔮 今日运势", callback_data="menu:fortune"
+                text="🎮 漫游速报", callback_data="acg:view:anime"
             ),
         ]
     )
     rows.append(
         [
             InlineKeyboardButton(
-                text="💬 /q 贴纸用法", callback_data="menu:quote_help"
+                text="🔮 今日运势", callback_data="menu:fortune"
             ),
             InlineKeyboardButton(
                 text=f"📦 版本 v{__version__}", callback_data="menu:version"
@@ -147,15 +150,19 @@ async def build_group_home_keyboard(
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(text="☁️ 词云与活跃榜", callback_data="menu:grp_wc"),
+            InlineKeyboardButton(text="🎮 漫游速报", callback_data="acg:view:anime"),
+        ],
+        [
             InlineKeyboardButton(text="🔮 今日运势", callback_data="menu:fortune"),
-        ],
-        [
             InlineKeyboardButton(text="🎰 群抽奖", callback_data="menu:grp_lottery"),
-            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
         ],
         [
-            InlineKeyboardButton(text="⏰ 定时播报", callback_data="menu:grp_sched"),
+            InlineKeyboardButton(text="⏰ 词云定时", callback_data="menu:grp_sched"),
             InlineKeyboardButton(text="🚫 词云屏蔽词", callback_data="menu:grp_sw"),
+        ],
+        [
+            InlineKeyboardButton(text="💬 /q 贴纸用法", callback_data="menu:quote_help"),
+            InlineKeyboardButton(text=f"📦 版本 v{__version__}", callback_data="menu:version"),
         ],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)

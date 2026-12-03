@@ -93,6 +93,18 @@ CREATE TABLE IF NOT EXISTS lottery_winners (
     PRIMARY KEY (lottery_id, user_id),
     FOREIGN KEY (lottery_id) REFERENCES lotteries(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS acg_subscriptions (
+    chat_id INTEGER PRIMARY KEY,
+    cat_anime INTEGER NOT NULL DEFAULT 1,
+    cat_manga INTEGER NOT NULL DEFAULT 1,
+    cat_game INTEGER NOT NULL DEFAULT 1,
+    schedule_type TEXT NOT NULL DEFAULT 'off',
+    hour INTEGER NOT NULL DEFAULT 12,
+    minute INTEGER NOT NULL DEFAULT 0,
+    timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -125,6 +137,8 @@ class Database:
         await self._conn.execute("PRAGMA synchronous=NORMAL;")
         await self._conn.execute("PRAGMA busy_timeout=5000;")
         await self._conn.execute("PRAGMA foreign_keys=ON;")
+        await self._conn.execute("PRAGMA cache_size=-4000;")
+        await self._conn.execute("PRAGMA temp_store=MEMORY;")
         await self._conn.executescript(SCHEMA_SQL)
         await self._ensure_migrations()
         await self._conn.commit()

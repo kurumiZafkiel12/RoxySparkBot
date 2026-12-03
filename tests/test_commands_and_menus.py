@@ -38,16 +38,16 @@ def test_scoped_bot_commands_have_no_duplicates():
     assert "rank" not in private_cmds
     assert "wc" not in private_cmds
     assert "lottery_roster" not in private_cmds
-    assert {"menu", "lottery", "fortune", "q", "version", "cancel", "help"} == set(
+    assert {"menu", "acg", "lottery", "fortune", "q", "version", "cancel", "help"} == set(
         private_cmds
     )
 
-    # 群组命令应以合并后的 /wc 置顶，不再重复列出 /rank
-    assert group_cmds[:4] == ["wc", "fortune", "q", "lottery"]
+    # 群组命令应以合并后的 /wc 与 /acg 置顶，不再重复列出 /rank
+    assert group_cmds[:5] == ["wc", "acg", "fortune", "q", "lottery"]
     assert "start" not in group_cmds
     assert "rank" not in group_cmds
     assert "lottery_roster" not in group_cmds
-    assert {"menu", "wc", "fortune", "lottery", "q", "version", "help"} == set(
+    assert {"menu", "wc", "acg", "fortune", "lottery", "q", "version", "help"} == set(
         group_cmds
     )
 
@@ -58,11 +58,12 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     grp_kb = await build_group_home_keyboard(bot, -100123456)
     grp_buttons = [btn for row in grp_kb.inline_keyboard for btn in row]
     grp_callbacks = [btn.callback_data for btn in grp_buttons]
-    assert len(grp_buttons) == 6
+    assert len(grp_buttons) == 8
     assert len(grp_callbacks) == len(set(grp_callbacks))
     assert all(btn.url is None for btn in grp_buttons)
     assert "menu:grp_wc" in grp_callbacks
     assert "menu:grp_rank" not in grp_callbacks
+    assert "acg:view:anime" in grp_callbacks
     assert "menu:grp_lottery" in grp_callbacks
     assert "menu:fortune" in grp_callbacks
 
@@ -72,6 +73,7 @@ async def test_home_keyboards_have_no_duplicate_buttons():
     assert len(pm_buttons) == 7
     assert len(pm_keys) == len(set(pm_keys))
     assert "menu:pm_lottery" in pm_keys
+    assert "acg:view:anime" in pm_keys
     assert "menu:fortune" in pm_keys
     assert "menu:version" in pm_keys
 
