@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import AsyncExitStack
+from datetime import datetime, timezone
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -71,7 +73,13 @@ async def run_bot() -> None:
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
 
+    async with AsyncExitStack() as resources:
+        await _run_bot(config, resources)
+
+
+async def _run_bot(config: Config, resources: AsyncExitStack) -> None:
     db = Database(config.db_path)
+    resources.push_async_callback(db.close)
     await db.connect()
     stats_repo = StatsRepo(db)
     lottery_repo = LotteryRepo(db)
@@ -87,6 +95,7 @@ async def run_bot() -> None:
     quote_buffer = QuoteMessageBuffer(max_chats=500, maxlen_per_chat=200)
     avatar_cache = AvatarCache(config.avatar_cache_dir)
     render_pool = RenderPool(concurrency=config.render_concurrency)
+    resources.callback(render_pool.shutdown)
     font_manager = FontManager(
         font_path=config.font_path,
         bold_font_path=config.bold_font_path,
@@ -94,20 +103,29 @@ async def run_bot() -> None:
     )
 
     bot = Bot(token=config.bot_token)
+    resources.push_async_callback(bot.session.close)
     dp = Dispatcher(storage=MemoryStorage())
 
     async def on_send_scheduled_report(chat_id: int, period: str) -> None:
         try:
+            now = datetime.now(timezone.utc)
             freqs, _, _ = await stats_service.get_wordcloud_data(
-                chat_id=chat_id, period=period
+                chat_id=chat_id, period=period, now=now,
             )
             if not freqs:
+                start, end = stats_service.get_date_range(period, now=now)
+                _, total = await stats_repo.get_period_summary(chat_id, start, end)
+                if total:
+                    text = await stats_service.format_wordcloud_report_caption(
+                        chat_id, period, now=now,
+                    )
+                    await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML")
                 return
             png_bytes = await render_pool.run(
                 render_wordcloud_png, freqs, font_manager
             )
             caption = await stats_service.format_wordcloud_report_caption(
-                chat_id=chat_id, period=period
+                chat_id=chat_id, period=period, now=now,
             )
             await bot.send_photo(
                 chat_id=chat_id,
@@ -190,6 +208,8 @@ async def run_bot() -> None:
     dp.include_router(create_collector_router(quote_buffer))
 
     scheduler.start()
+    resources.callback(scheduler.shutdown)
+    resources.callback(throttler.cancel_all)
     restored = await scheduler.restore_all_jobs()
     try:
         await bot.set_my_commands(
@@ -209,14 +229,11 @@ async def run_bot() -> None:
     logger.info("RoxySparkBot 启动完成，恢复任务统计: %s", restored)
 
     try:
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        await dp.start_polling(
+            bot, allowed_updates=dp.resolve_used_update_types(), close_bot_session=False
+        )
     finally:
         logger.info("正在优雅关闭 RoxySparkBot...")
-        throttler.cancel_all()
-        scheduler.shutdown()
-        render_pool.shutdown()
-        await bot.session.close()
-        await db.close()
 
 
 def main() -> None:

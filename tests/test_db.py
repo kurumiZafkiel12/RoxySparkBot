@@ -1,9 +1,23 @@
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from bot.db import Database, LotteryRepo, StatsRepo
 
+
+async def test_failed_word_update_does_not_commit_a_partial_message(db, stats_repo):
+    await db.conn.execute("""
+        CREATE TRIGGER reject_word BEFORE INSERT ON chat_daily_words
+        BEGIN SELECT RAISE(ABORT, 'word storage failed'); END
+    """)
+    await db.conn.commit()
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await stats_repo.record_message(-1001, 101, "群友", "", "2026-12-03", ["词频"])
+    await stats_repo.upsert_chat_info(-1001, "独立写入")
+    assert await stats_repo.get_period_summary(-1001) == (0, 0)
 
 async def test_sqlite_wal_mode(db: Database):
     mode = await db.get_journal_mode()

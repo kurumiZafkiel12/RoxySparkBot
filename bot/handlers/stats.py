@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from hashlib import sha256
+from html import escape
 from typing import TYPE_CHECKING
 
 from aiogram import Bot, F, Router
@@ -119,6 +121,10 @@ def build_schedule_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def _stopword_key(word: str) -> str:
+    return sha256(word.encode("utf-8")).hexdigest()[:24]
+
+
 def build_stopwords_keyboard(
     chat_id: int, words: list[str]
 ) -> InlineKeyboardMarkup:
@@ -128,7 +134,7 @@ def build_stopwords_keyboard(
         row.append(
             InlineKeyboardButton(
                 text=f"❌ {w}",
-                callback_data=f"sw_del:{chat_id}:{w[:20]}",
+                callback_data=f"sw_del2:{chat_id}:{_stopword_key(w)}",
             )
         )
         if len(row) == 3:
@@ -409,20 +415,21 @@ def create_stats_router(
             await message.reply("请指定 1~32 字的词汇，例如：<code>/wc_stopword add 签到</code>", parse_mode="HTML")
             return
 
+        safe_word = escape(target_word)
         if action == "add":
             added = await stats_service.repo.add_chat_stopword(message.chat.id, target_word)
             await message.reply(
-                f"✅ 已将 <code>{target_word}</code> 加入本群词云停用词。"
+                f"✅ 已将 <code>{safe_word}</code> 加入本群词云停用词。"
                 if added
-                else f"<code>{target_word}</code> 已在停用词列表中。",
+                else f"<code>{safe_word}</code> 已在停用词列表中。",
                 parse_mode="HTML",
             )
         elif action in {"del", "remove"}:
             removed = await stats_service.repo.remove_chat_stopword(message.chat.id, target_word)
             await message.reply(
-                f"✅ 已移除停用词 <code>{target_word}</code>。"
+                f"✅ 已移除停用词 <code>{safe_word}</code>。"
                 if removed
-                else f"停用词列表中未找到 <code>{target_word}</code>。",
+                else f"停用词列表中未找到 <code>{safe_word}</code>。",
                 parse_mode="HTML",
             )
         else:
@@ -431,7 +438,7 @@ def create_stats_router(
                 parse_mode="HTML",
             )
 
-    @router.callback_query(F.data.startswith("sw_del:"))
+    @router.callback_query(F.data.startswith("sw_del2:") | F.data.startswith("sw_del:"))
     async def cb_stopword_del(callback: CallbackQuery, bot: Bot) -> None:
         if not callback.message or not callback.data or not callback.from_user:
             await callback.answer()
@@ -441,22 +448,32 @@ def create_stats_router(
             await callback.answer()
             return
         target_chat_id = int(parts[1])
-        word = parts[2]
         if not await is_chat_admin(bot, target_chat_id, callback.from_user.id):
             await callback.answer("⛔ 仅群管理员可修改停用词", show_alert=True)
             return
-        await stats_service.repo.remove_chat_stopword(target_chat_id, word)
+        current_words = await stats_service.repo.list_chat_stopwords(target_chat_id)
+        if parts[0] == "sw_del2":
+            word = next((word for word in current_words if _stopword_key(word) == parts[2]), None)
+        else:
+            # 旧按钮会截断长词，只接受能确定没有截断的词条。
+            word = parts[2] if len(parts[2]) < 20 and parts[2] in current_words else None
+        removed = bool(word and await stats_service.repo.remove_chat_stopword(target_chat_id, word))
         words = sorted(await stats_service.repo.list_chat_stopwords(target_chat_id))
+        status = (
+            f"已移除 <code>{escape(word)}</code>。"
+            if word and removed
+            else "列表已刷新，请选择要移除的词条。"
+        )
         try:
             await callback.message.edit_text(
                 f"🚫 <b>本群自定义词云停用词（共 {len(words)} 个）</b>\n"
-                f"已移除 <code>{word}</code>，继续点击可管理：",
+                f"{status}",
                 parse_mode="HTML",
                 reply_markup=build_stopwords_keyboard(target_chat_id, words),
             )
         except TelegramBadRequest:
             pass
-        await callback.answer(f"已移除：{word}")
+        await callback.answer(f"已移除：{word}" if removed else "列表已刷新")
 
     @router.callback_query(F.data.startswith("sw_add:"))
     async def cb_stopword_add_prompt(

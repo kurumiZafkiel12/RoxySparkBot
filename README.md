@@ -106,7 +106,7 @@ journalctl -u roxy-spark-bot -f
 
 ## 一键安全升级（推荐）
 
-采用与 `RezeGuardBot` 一致的原子化安全升级流程（`flock` 防并发锁 + `.env` 与 SQLite WAL 在线热备份 + `SHA256SUMS` 校验 + 重建后核对 `running 0` 健康状态）：
+升级脚本使用 `flock` 防止重复执行，通过容器内的 SQLite 备份接口按 `DB_PATH` 创建包含 WAL 数据的快照，并记录 `.env` 和快照的 SHA256。备份成功后才检出目标版本并重建，随后核对容器运行状态。
 
 ```bash
 # 一键升级到 GitHub main 最新版本

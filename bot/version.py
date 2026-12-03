@@ -8,7 +8,7 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.0.9"
+__version__ = "0.1.0"
 
 _REMOTE_VERSION_URL = (
     "https://raw.githubusercontent.com/kurumiZafkiel12/RoxySparkBot/main/bot/version.py"
@@ -18,6 +18,15 @@ _CACHE_TTL_SEC = 300
 _remote_cache: tuple[float, str | None] | None = None
 
 RELEASE_NOTES: list[tuple[str, str, list[str]]] = [
+    (
+        "0.1.0",
+        "2026-12-04",
+        [
+            "修复抽奖报名与开奖的并发问题，中奖名单与开奖状态一起提交，长名单分页并按配置时区显示开奖时间",
+            "升级备份按实际 DB_PATH 生成包含 WAL 数据的快照，定时词云在无词频时发送文字活跃榜",
+            "修复长停用词删除、跨话题贴纸引用、ACG 订阅与漫画榜，以及无效时区导致的启动问题",
+        ],
+    ),
     (
         "0.0.9",
         "2026-12-03",

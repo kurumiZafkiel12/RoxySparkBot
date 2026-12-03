@@ -6,6 +6,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -67,7 +68,7 @@ def parse_bangumi_calendar(
 
 
 def parse_bangumi_manga_search(data: Any, *, limit: int = 6) -> list[AcgItem]:
-    """解析 Bangumi v0 漫画热榜搜索结果。"""
+    """解析 Bangumi v0 漫画系列榜。"""
     if not isinstance(data, dict):
         return []
     raw_items = data.get("data") or []
@@ -75,13 +76,16 @@ def parse_bangumi_manga_search(data: Any, *, limit: int = 6) -> list[AcgItem]:
     for raw in raw_items:
         if not isinstance(raw, dict):
             continue
+        if raw.get("series") is False or raw.get("platform") not in (None, "", "漫画"):
+            continue
         title = str(raw.get("name_cn") or raw.get("name") or "").strip()
         if not title:
             continue
         sid = raw.get("id")
         url = f"https://bgm.tv/subject/{sid}" if sid else ""
-        score = float(raw.get("score") or (raw.get("rating") or {}).get("score") or 0.0)
-        rank = raw.get("rank")
+        rating = raw.get("rating") or {}
+        score = float(raw.get("score") or rating.get("score") or 0.0)
+        rank = raw.get("rank") or rating.get("rank")
         parts = []
         if score > 0:
             parts.append(f"⭐ {score:.1f}")
@@ -242,9 +246,9 @@ class AcgService:
         ) as session:
             # 优先使用 Bangumi 中文漫画榜
             try:
-                async with session.post(
-                    "https://api.bgm.tv/v0/search/subjects?limit=8&offset=0",
-                    json={"sort": "rank", "filter": {"type": [1]}},
+                async with session.get(
+                    "https://api.bgm.tv/v0/subjects",
+                    params={"type": 1, "cat": 1001, "series": "true", "sort": "rank", "limit": 8},
                 ) as resp:
                     if resp.status == 200:
                         data = await resp.json()
@@ -362,12 +366,12 @@ class AcgService:
 
         sections: list[str] = []
         fetchers = {
-            "anime": self.fetch_anime(now=current),
-            "manga": self.fetch_manga(),
-            "game": self.fetch_games(),
+            "anime": partial(self.fetch_anime, now=current),
+            "manga": self.fetch_manga,
+            "game": self.fetch_games,
         }
         chosen = [c for c in ("anime", "manga", "game") if c in categories]
-        results = await asyncio.gather(*(fetchers[c] for c in chosen))
+        results = await asyncio.gather(*(fetchers[c]() for c in chosen))
 
         for cat, items in zip(chosen, results):
             if not items:

@@ -113,6 +113,7 @@ def create_collector_router(
                     reply_author=reply_author,
                     reply_text=reply_text,
                     photo_file_id=photo_id,
+                    message_thread_id=message.message_thread_id,
                 ),
             )
 

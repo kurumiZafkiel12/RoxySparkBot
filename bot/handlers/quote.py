@@ -107,7 +107,9 @@ def create_quote_router(
 
         quote_items: list[QuoteItem] = []
         seq = (
-            quote_buffer.get_sequence(message.chat.id, target.message_id, count)
+            quote_buffer.get_sequence(
+                message.chat.id, target.message_id, count, thread_id=target.message_thread_id
+            )
             if count > 1
             else None
         )

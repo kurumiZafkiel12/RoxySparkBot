@@ -41,7 +41,7 @@ class StatsRepo:
         words: Iterable[str],
     ) -> None:
         word_counts = Counter(words)
-        async with self.db.write_lock:
+        async with self.db.transaction():
             await self.db.conn.execute(
                 """
                 INSERT INTO user_daily_stats (chat_id, user_id, stat_date, display_name, username, msg_count)
@@ -63,7 +63,6 @@ class StatsRepo:
                     """,
                     [(chat_id, stat_date, w, c) for w, c in word_counts.items()],
                 )
-            await self.db.conn.commit()
 
     async def get_ranking(
         self,

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import sqlite3
 from datetime import datetime, timedelta, timezone
+from html import unescape
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from bot.db import LotteryRepo, StatsRepo
 from bot.scheduler import SchedulerManager
@@ -120,6 +125,91 @@ async def test_lottery_concurrent_draw_and_fairness(
 
     saved_winners = await lottery_repo.list_winners(lot.id)
     assert len(saved_winners) == 2
+
+
+async def test_failed_winner_write_rolls_back_entire_draw(stats_repo, lottery_repo):
+    service = LotteryService(lottery_repo, StatsService(stats_repo, Tokenizer()))
+    lot = await lottery_repo.create_lottery(
+        chat_id=-1001, creator_id=1, prize_title="奖品", winner_count=2,
+    )
+    for user_id in (101, 102):
+        await lottery_repo.add_participant(lot.id, user_id, f"群友{user_id}")
+    await lottery_repo.db.conn.execute("""
+        CREATE TRIGGER reject_winner BEFORE INSERT ON lottery_winners
+        WHEN NEW.user_id = 102
+        BEGIN SELECT RAISE(ABORT, 'winner storage failed'); END
+    """)
+    await lottery_repo.db.conn.commit()
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await service.draw_lottery(lot.id)
+    assert (await lottery_repo.get_lottery(lot.id)).status == "active"
+    assert await lottery_repo.list_winners(lot.id) == []
+
+    await lottery_repo.db.conn.execute("DROP TRIGGER reject_winner")
+    await lottery_repo.db.conn.commit()
+    assert (await service.draw_lottery(lot.id)).executed
+    assert len(await lottery_repo.list_winners(lot.id)) == 2
+
+
+async def test_join_rechecks_status_after_membership_lookup(stats_repo, lottery_repo):
+    service = LotteryService(lottery_repo, StatsService(stats_repo, Tokenizer()))
+    lot = await lottery_repo.create_lottery(chat_id=-1001, creator_id=1, prize_title="奖品")
+    await lottery_repo.add_participant(lot.id, 101, "已报名")
+    checking, finished = asyncio.Event(), asyncio.Event()
+
+    async def check_member(chat_id, user_id):
+        checking.set()
+        await finished.wait()
+        return True
+
+    join = asyncio.create_task(service.join_lottery(
+        lottery_id=lot.id, user_id=102, display_name="等待报名", check_member_fn=check_member,
+    ))
+    try:
+        await asyncio.wait_for(checking.wait(), 2)
+        draw = await service.draw_lottery(lot.id)
+    finally:
+        finished.set()
+        joined = await join
+    assert draw.total_participants == joined.participant_count == 1
+    assert not joined.ok
+    assert await lottery_repo.get_participant_count(lot.id) == 1
+
+
+async def test_timed_lottery_stops_registration_at_deadline(stats_repo, lottery_repo):
+    service = LotteryService(lottery_repo, StatsService(stats_repo, Tokenizer()))
+    deadline = datetime(2026, 12, 3, 22, tzinfo=ZoneInfo("Asia/Shanghai"))
+    lot = await lottery_repo.create_lottery(
+        chat_id=-1001, creator_id=1, prize_title="奖品",
+        draw_mode="time", draw_at=deadline.isoformat(), req_in_chat=False,
+    )
+    assert (await service.join_lottery(
+        lottery_id=lot.id, user_id=101, display_name="准时报名", now=deadline - timedelta(seconds=1),
+    )).ok
+    assert not (await service.join_lottery(
+        lottery_id=lot.id, user_id=102, display_name="迟到报名", now=deadline,
+    )).ok
+    assert await lottery_repo.add_participant(lot.id, 103, "写入时超时", now=deadline) == (False, 1)
+
+
+async def test_long_winner_list_fits_telegram_and_uses_configured_timezone(stats_repo, lottery_repo):
+    service = LotteryService(lottery_repo, StatsService(stats_repo, Tokenizer(), "Asia/Tokyo"))
+    lot = await lottery_repo.create_lottery(
+        chat_id=-1001, creator_id=1, prize_title="奖品", prize_desc="📝" * 300,
+        winner_count=50, draw_mode="time", draw_at="2099-12-03T21:00:00+09:00",
+    )
+    for user_id in range(1000000000, 1000000050):
+        await lottery_repo.add_participant(lot.id, user_id, "😀" * 64)
+    result = await service.draw_lottery(lot.id)
+    card = service.format_card_html(result.lottery, result.total_participants, result.winners)
+    pages = service.format_announcement_pages(result.lottery, result.winners, result.total_participants)
+    assert "2099-12-03 21:00" in card
+    assert len(pages) == 3
+    for text in (card, *pages):
+        plain = unescape(re.sub(r"<[^>]+>", "", text))
+        assert len(plain.encode("utf-16-le")) // 2 <= 4096
+    assert "".join(pages).count('href="tg://user?id=') == 50
 
 
 async def test_button_refresh_throttler():

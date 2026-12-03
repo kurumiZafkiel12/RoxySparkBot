@@ -18,6 +18,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    ReplyParameters,
 )
 
 from bot.db.lottery_repo import LotteryRecord
@@ -137,12 +138,11 @@ async def execute_lottery_draw_and_notify(
     lottery_id: int,
 ) -> bool:
     """统一开奖执行器：公平抽签 -> 编辑原卡片 -> 群内公布 -> 静默私聊通知中奖者。"""
-    throttler.cancel(lottery_id)
-    scheduler.cancel_lottery_job(lottery_id)
-
     result = await lottery_service.draw_lottery(lottery_id)
     if not result.executed or not result.lottery:
         return False
+    throttler.cancel(lottery_id)
+    scheduler.cancel_lottery_job(lottery_id)
 
     lottery = result.lottery
     # 1. 编辑原抽奖卡片
@@ -162,18 +162,21 @@ async def execute_lottery_draw_and_notify(
             logger.warning("编辑抽奖 #%s 原卡片失败: %s", lottery.id, exc)
 
     # 2. 群内公布中奖名单
-    announce_html = lottery_service.format_announcement_html(
+    pages = lottery_service.format_announcement_pages(
         lottery, result.winners, result.total_participants
     )
-    try:
-        await bot.send_message(
-            chat_id=lottery.chat_id,
-            text=announce_html,
-            parse_mode="HTML",
-            reply_to_message_id=lottery.message_id,
-        )
-    except Exception as exc:
-        logger.warning("群内发送抽奖 #%s 结果失败: %s", lottery.id, exc)
+    for index, page in enumerate(pages):
+        try:
+            await bot.send_message(
+                chat_id=lottery.chat_id,
+                text=page,
+                parse_mode="HTML",
+                reply_parameters=ReplyParameters(
+                    message_id=lottery.message_id, allow_sending_without_reply=True
+                ) if index == 0 and lottery.message_id else None,
+            )
+        except Exception as exc:
+            logger.warning("群内发送抽奖 #%s 第 %s 页结果失败: %s", lottery.id, index + 1, exc)
 
     # 3. 尝试私聊通知中奖者（失败静默降级）
     for winner in result.winners:
@@ -1090,7 +1093,7 @@ def create_lottery_router(
         ]
         await state.set_state(RosterLotteryStates.confirm)
         draw_desc = (
-            f"定时开奖（{format_draw_time(data['draw_at'])}）"
+            f"定时开奖（{format_draw_time(data['draw_at'], default_timezone)}）"
             if data.get("draw_mode") == "time" and data.get("draw_at")
             else "手动开奖（由你随时点按钮开奖）"
         )
@@ -1266,7 +1269,7 @@ def create_lottery_router(
         else:
             where = "抽奖卡片已发在上方，开奖结果也会发到这里"
         when = (
-            f"将于 {format_draw_time(data['draw_at'])} 自动开奖"
+            f"将于 {format_draw_time(data['draw_at'], default_timezone)} 自动开奖"
             if lottery.draw_mode == "time"
             else "请在你想开奖时点卡片上的「提前开奖」"
         )

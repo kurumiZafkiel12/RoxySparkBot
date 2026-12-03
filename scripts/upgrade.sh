@@ -47,38 +47,29 @@ printf '备份目录：%s\n' "$backup"
 cp -a "$ENV_FILE" "$backup/.env"
 chmod 600 "$backup/.env"
 git rev-parse HEAD > "$backup/previous-commit.txt"
-bot_before=$(docker compose ps --all -q "$SERVICE_NAME" 2>/dev/null || true)
+bot_before=$(docker compose ps --all -q "$SERVICE_NAME")
 if [[ -n "$bot_before" ]]; then
     docker inspect --format '{{.Image}}' "$bot_before" > "$backup/previous-image.txt" || true
 fi
 echo '配置与版本信息备份完成'
 
 step='在线热备份 SQLite WAL 数据库'
-DB_FILE="${REPO_DIR}/data/roxyspark.db"
-if [[ -f "$DB_FILE" ]]; then
-    if command -v python3 >/dev/null 2>&1; then
-        python3 - "$DB_FILE" "$backup/roxyspark.db" <<'PY'
-import sqlite3
-import sys
-
-src_path, dst_path = sys.argv[1], sys.argv[2]
-src = sqlite3.connect(src_path, timeout=10)
-dst = sqlite3.connect(dst_path)
-try:
-    src.backup(dst)
-finally:
-    dst.close()
-    src.close()
-PY
-    else
-        cp -a "$DB_FILE" "$backup/roxyspark.db"
-    fi
-    test -s "$backup/roxyspark.db"
+backup_script="${REPO_DIR}/scripts/backup_sqlite.py"
+running=$(docker compose ps --status running -q "$SERVICE_NAME")
+if [[ -n "$running" ]]; then
+    docker compose exec -T "$SERVICE_NAME" python - < "$backup_script" > "$backup/db.partial"
+else
+    docker compose run --rm --no-deps -T --entrypoint python "$SERVICE_NAME" - \
+        < "$backup_script" > "$backup/db.partial"
+fi
+if [[ -s "$backup/db.partial" ]]; then
+    mv "$backup/db.partial" "$backup/roxyspark.db"
     (cd "$backup" && sha256sum roxyspark.db .env > SHA256SUMS)
     echo 'SQLite WAL 一致性备份与 SHA256 校验完成'
 else
+    rm "$backup/db.partial"
     (cd "$backup" && sha256sum .env > SHA256SUMS)
-    echo '未检测到现有数据库文件（首次运行），已跳过数据库备份'
+    echo '配置的 DB_PATH 不存在，已备份配置'
 fi
 
 step='校验 Bot 配置'

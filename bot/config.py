@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
@@ -52,12 +53,17 @@ class Config:
             int(tok) for tok in raw_owners.split(",") if tok.strip().isdigit()
         )
 
+        default_timezone = os.getenv("DEFAULT_TIMEZONE", "Asia/Shanghai").strip() or "Asia/Shanghai"
+        try:
+            ZoneInfo(default_timezone)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError(f"DEFAULT_TIMEZONE 无效：{default_timezone}。请填写 IANA 时区，例如 Asia/Shanghai。") from exc
+
         return cls(
             bot_token=token,
             db_path=db_path,
             avatar_cache_dir=avatar_cache_dir,
-            default_timezone=os.getenv("DEFAULT_TIMEZONE", "Asia/Shanghai").strip()
-            or "Asia/Shanghai",
+            default_timezone=default_timezone,
             render_concurrency=render_concurrency,
             word_retention_days=word_retention_days,
             font_path=os.getenv("FONT_PATH", "").strip(),

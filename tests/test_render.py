@@ -13,6 +13,17 @@ from bot.render.wordcloud_renderer import render_wordcloud_png
 from bot.services.quote_buffer import BufferedMessage, QuoteMessageBuffer
 
 
+def test_quote_sequence_stays_within_topic_and_uses_message_order():
+    buffer = QuoteMessageBuffer()
+    buffer.push(-100, BufferedMessage(11, 1, "群友", "起点", message_thread_id=1))
+    buffer.push(-100, BufferedMessage(14, 1, "群友", "第三条", message_thread_id=1))
+    buffer.push(-100, BufferedMessage(12, 2, "群友", "其他话题", message_thread_id=2))
+    buffer.push(-100, BufferedMessage(13, 1, "群友", "第二条", message_thread_id=1))
+
+    messages = buffer.get_sequence(-100, 11, 3, thread_id=1)
+    assert [message.message_id for message in messages] == [11, 13, 14]
+
+
 def test_wordcloud_render_png():
     fm = FontManager()
     freqs = {"爆裂魔法": 20, "惠惠": 15, "抽奖": 12, "贴纸": 9, "Python": 8}

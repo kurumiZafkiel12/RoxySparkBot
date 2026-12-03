@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -165,24 +166,23 @@ class LotteryRepo:
         user_id: int,
         display_name: str,
         username: str = "",
+        *,
+        now: datetime | None = None,
     ) -> tuple[bool, int]:
         """返回 (是否新增成功, 当前总参与人数)。"""
-        async with self.db.write_lock:
+        async with self.db.transaction():
+            checked_at = now or datetime.now(timezone.utc)
             cur = await self.db.conn.execute(
                 """
                 INSERT OR IGNORE INTO lottery_participants (lottery_id, user_id, display_name, username)
-                VALUES (?, ?, ?, ?)
+                SELECT id, ?, ?, ? FROM lotteries
+                WHERE id = ? AND status = 'active' AND roster_only = 0
+                    AND (draw_mode != 'time' OR julianday(draw_at) > julianday(?))
                 """,
-                (lottery_id, user_id, display_name, username),
+                (user_id, display_name, username, lottery_id, checked_at.isoformat()),
             )
             inserted = (cur.rowcount or 0) > 0
-            async with self.db.conn.execute(
-                "SELECT COUNT(*) AS cnt FROM lottery_participants WHERE lottery_id = ?",
-                (lottery_id,),
-            ) as cnt_cur:
-                row = await cnt_cur.fetchone()
-                total = int(row["cnt"]) if row else 0
-            await self.db.conn.commit()
+            total = await self.get_participant_count(lottery_id)
         return inserted, total
 
     async def add_participants_bulk(
@@ -241,18 +241,44 @@ class LotteryRepo:
 
     async def try_mark_drawn(self, lottery_id: int) -> bool:
         """原子状态切换 active -> drawn，防止定时/满员/手动并发重复开奖。"""
-        now_iso = datetime.now(timezone.utc).isoformat()
-        async with self.db.write_lock:
-            cur = await self.db.conn.execute(
-                """
-                UPDATE lotteries
-                SET status = 'drawn', drawn_at = ?
-                WHERE id = ? AND status = 'active'
-                """,
-                (now_iso, lottery_id),
-            )
-            await self.db.conn.commit()
-            return (cur.rowcount or 0) == 1
+        async with self.db.transaction():
+            return await self._mark_drawn(lottery_id)
+
+    async def _mark_drawn(self, lottery_id: int) -> bool:
+        cur = await self.db.conn.execute(
+            """
+            UPDATE lotteries
+            SET status = 'drawn', drawn_at = ?
+            WHERE id = ? AND status = 'active'
+            """,
+            (datetime.now(timezone.utc).isoformat(), lottery_id),
+        )
+        return cur.rowcount == 1
+
+    async def draw_if_active(
+        self,
+        lottery_id: int,
+        sample: Callable[[list[ParticipantRecord], int], list[ParticipantRecord]],
+    ) -> tuple[LotteryRecord, list[ParticipantRecord], int] | None:
+        async with self.db.transaction():
+            lottery = await self.get_lottery(lottery_id)
+            if not lottery or lottery.status != "active":
+                return None
+            participants = await self.list_participants(lottery_id)
+            count = min(max(1, lottery.winner_count), len(participants))
+            winners = sample(participants, count)
+            if winners:
+                await self.db.conn.executemany(
+                    """
+                    INSERT INTO lottery_winners (lottery_id, user_id, display_name, notified)
+                    VALUES (?, ?, ?, 0)
+                    """,
+                    [(lottery_id, winner.user_id, winner.display_name) for winner in winners],
+                )
+            await self._mark_drawn(lottery_id)
+            drawn = await self.get_lottery(lottery_id)
+            assert drawn is not None
+            return drawn, winners, len(participants)
 
     async def try_cancel(self, lottery_id: int) -> bool:
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -267,21 +293,6 @@ class LotteryRepo:
             )
             await self.db.conn.commit()
             return (cur.rowcount or 0) == 1
-
-    async def save_winners(
-        self, lottery_id: int, winners: list[tuple[int, str]]
-    ) -> None:
-        if not winners:
-            return
-        async with self.db.write_lock:
-            await self.db.conn.executemany(
-                """
-                INSERT OR REPLACE INTO lottery_winners (lottery_id, user_id, display_name, notified)
-                VALUES (?, ?, ?, 0)
-                """,
-                [(lottery_id, uid, name) for uid, name in winners],
-            )
-            await self.db.conn.commit()
 
     async def mark_winner_notified(self, lottery_id: int, user_id: int) -> None:
         async with self.db.write_lock:

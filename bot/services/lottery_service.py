@@ -134,6 +134,9 @@ class LotteryService:
         if lottery.roster_only:
             count = await self.repo.get_participant_count(lottery_id)
             return JoinResult(False, "本抽奖为指定名单抽奖，仅限预设名单内的用户参与。", count)
+        if is_lottery_due(lottery, now=now):
+            count = await self.repo.get_participant_count(lottery_id)
+            return JoinResult(False, "报名时间已截止。", count)
 
         # 1. 活跃门槛校验（联动模块 1 发言统计表，低成本优先）
         if lottery.req_min_msgs > 0:
@@ -174,8 +177,14 @@ class LotteryService:
             user_id=user_id,
             display_name=display_name[:64],
             username=username[:64],
+            now=now,
         )
         if not inserted:
+            latest = await self.repo.get_lottery(lottery_id)
+            if not latest or latest.status != "active":
+                return JoinResult(False, "该抽奖已结束或已取消。", total)
+            if is_lottery_due(latest, now=now):
+                return JoinResult(False, "报名时间已截止。", total)
             return JoinResult(False, f"你已经参与过啦！（当前共 {total} 人）", total)
 
         should_auto_draw = (
@@ -193,33 +202,23 @@ class LotteryService:
     async def draw_lottery(self, lottery_id: int) -> DrawResult:
         """公平开奖（secrets.SystemRandom.sample），带锁与数据库原子防重入。"""
         async with self._get_lock(lottery_id):
-            marked = await self.repo.try_mark_drawn(lottery_id)
-            if not marked:
+            result = await self.repo.draw_if_active(lottery_id, self._rng.sample)
+            if result is None:
                 return DrawResult(False, None, [], 0)
-
-            lottery = await self.repo.get_lottery(lottery_id)
-            participants = await self.repo.list_participants(lottery_id)
-            if not lottery:
-                return DrawResult(False, None, [], 0)
-
-            k = min(max(1, lottery.winner_count), len(participants))
-            winners = self._rng.sample(participants, k) if participants else []
-            await self.repo.save_winners(
-                lottery_id, [(w.user_id, w.display_name) for w in winners]
-            )
+            lottery, winners, total = result
             return DrawResult(
                 executed=True,
                 lottery=lottery,
                 winners=winners,
-                total_participants=len(participants),
+                total_participants=total,
             )
 
     async def cancel_lottery(self, lottery_id: int) -> bool:
         async with self._get_lock(lottery_id):
             return await self.repo.try_cancel(lottery_id)
 
-    @staticmethod
     def format_card_html(
+        self,
         lottery: LotteryRecord,
         participant_count: int,
         winners: list[ParticipantRecord] | None = None,
@@ -245,7 +244,8 @@ class LotteryService:
 
         # 开奖条件
         if lottery.draw_mode == "time" and lottery.draw_at:
-            draw_desc = f"定时开奖（{format_draw_time(lottery.draw_at)}）"
+            local_time = format_draw_time(lottery.draw_at, self.stats_service.default_timezone)
+            draw_desc = f"定时开奖（{local_time}）"
         elif lottery.draw_mode == "count" and lottery.target_count:
             draw_desc = f"满 {lottery.target_count} 人自动开奖"
         elif lottery.chat_id > 0 or lottery.roster_only:
@@ -273,21 +273,23 @@ class LotteryService:
             lines.append("")
             if winners:
                 lines.append("🎊 <b>中奖名单</b>：")
-                for idx, w in enumerate(winners, start=1):
+                for idx, w in enumerate(winners[:15], start=1):
                     lines.append(
                         f'{idx}. <a href="tg://user?id={w.user_id}">{html.escape(w.display_name)}</a> (<code>{w.user_id}</code>)'
                     )
+                if len(winners) > 15:
+                    lines.append(f"其余 {len(winners) - 15} 位中奖者见开奖公告。")
             else:
                 lines.append("😢 本次抽奖无人参与，流拍。")
 
         return "\n".join(lines)
 
     @staticmethod
-    def format_announcement_html(
+    def format_announcement_pages(
         lottery: LotteryRecord,
         winners: list[ParticipantRecord],
         total_participants: int,
-    ) -> str:
+    ) -> list[str]:
         kind_label = "私人抽奖" if lottery.chat_id > 0 else "群抽奖"
         lines = [
             f"✨ <b>魔力汇聚！{kind_label} #{lottery.id} 开奖啦！</b>",
@@ -295,19 +297,29 @@ class LotteryService:
             f"👥 <b>总参与人数</b>：{total_participants} 人",
             "",
         ]
-        if winners:
-            lines.append("🎉 <b>恭喜以下中奖者</b>：")
-            for idx, w in enumerate(winners, start=1):
-                lines.append(
-                    f'{idx}. <a href="tg://user?id={w.user_id}">{html.escape(w.display_name)}</a> (<code>{w.user_id}</code>)'
-                )
-            if lottery.chat_id > 0:
-                lines.append("\n请根据以上中奖名单私聊通知对应用户领奖 ✨")
-            else:
-                lines.append("\n请中奖同学留意私聊通知或联系群管理员领奖 ✨")
-        else:
+        if not winners:
             lines.append("😢 本次抽奖无人参与，自动结束。")
-        return "\n".join(lines)
+            return ["\n".join(lines)]
+
+        page_size = 20
+        pages = []
+        for start in range(0, len(winners), page_size):
+            page = lines.copy() if start == 0 else [f"🎉 <b>抽奖 #{lottery.id} 中奖名单（续）</b>"]
+            if start == 0:
+                page.append("🎉 <b>恭喜以下中奖者</b>：")
+            for idx, winner in enumerate(winners[start : start + page_size], start=start + 1):
+                page.append(
+                    f'{idx}. <a href="tg://user?id={winner.user_id}">'
+                    f'{html.escape(winner.display_name)}</a> (<code>{winner.user_id}</code>)'
+                )
+            if start + page_size >= len(winners):
+                page.append(
+                    "\n请根据以上中奖名单私聊通知对应用户领奖 ✨"
+                    if lottery.chat_id > 0
+                    else "\n请中奖同学留意私聊通知或联系群管理员领奖 ✨"
+                )
+            pages.append("\n".join(page))
+        return pages
 
 
 def is_lottery_due(lottery: LotteryRecord, now: datetime | None = None) -> bool:
@@ -352,7 +364,7 @@ def parse_draw_time(
                 dt = dt + timedelta(days=1)
         else:
             dt = datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=tz)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
     if dt <= current + timedelta(seconds=30):

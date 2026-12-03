@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import gc
+import warnings
+from unittest.mock import AsyncMock
+
 from bot.db import AcgRepo, AcgSubscription, Database, LotteryRepo, StatsRepo
 from bot.handlers.acg import (
     build_acg_config_keyboard,
@@ -8,6 +12,8 @@ from bot.handlers.acg import (
 )
 from bot.scheduler import SchedulerManager
 from bot.services.acg_service import (
+    AcgItem,
+    AcgService,
     parse_bangumi_calendar,
     parse_bangumi_manga_search,
     parse_epic_free_games,
@@ -33,13 +39,17 @@ def test_acg_parsers():
 
     bgm_manga = {
         "data": [
-            {"id": 201, "name": "Berserk", "name_cn": "剑风传奇", "score": 9.3, "rank": 1}
+            {"id": 199, "name": "设定集", "platform": "画集", "series": True},
+            {"id": 200, "name": "剑风传奇第一卷", "platform": "漫画", "series": False},
+            {"id": 201, "name_cn": "剑风传奇", "platform": "漫画", "series": True,
+             "rating": {"score": 9.3, "rank": 1}},
         ]
     }
     manga = parse_bangumi_manga_search(bgm_manga)
     assert len(manga) == 1
     assert manga[0].title == "剑风传奇"
     assert manga[0].url == "https://bgm.tv/subject/201"
+    assert "排名 #1" in manga[0].meta
 
     jikan = {
         "data": [
@@ -91,6 +101,26 @@ def test_acg_parsers():
     assert len(s_items) == 1
     assert s_items[0].title == "艾尔登法环"
     assert "-40%" in s_items[0].meta
+
+
+async def test_acg_digest_only_fetches_selected_categories(monkeypatch):
+    service = AcgService()
+    anime = AsyncMock(return_value=[AcgItem("测试新番", "")])
+    manga = AsyncMock()
+    games = AsyncMock()
+    monkeypatch.setattr(service, "fetch_anime", anime)
+    monkeypatch.setattr(service, "fetch_manga", manga)
+    monkeypatch.setattr(service, "fetch_games", games)
+
+    with warnings.catch_warnings(record=True) as observed:
+        warnings.simplefilter("always", RuntimeWarning)
+        digest = await service.build_digest_html(["anime"])
+        gc.collect()
+    assert "测试新番" in digest
+    anime.assert_awaited_once()
+    manga.assert_not_called()
+    games.assert_not_called()
+    assert not observed
 
 
 async def test_acg_repo_and_scheduler_restore(

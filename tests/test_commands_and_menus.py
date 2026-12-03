@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
+
+from aiogram.enums import ChatMemberStatus
 
 from bot.db import StatsRepo
 from bot.handlers.common import build_group_home_keyboard, build_private_home_keyboard
@@ -10,12 +13,45 @@ from bot.handlers.lottery import build_private_lottery_hub_keyboard
 from bot.handlers.stats import (
     build_rank_keyboard,
     build_schedule_keyboard,
+    build_stopwords_keyboard,
     build_wc_keyboard,
+    create_stats_router,
     format_schedule_status,
 )
 from bot.main import build_group_commands, build_private_commands
 from bot.services.stats_service import StatsService
 from bot.services.tokenizer import Tokenizer
+
+
+async def test_stopword_button_removes_full_unicode_word(stats_repo):
+    chat_id = -1001234567890
+    prefix = "屏" * 20
+    word = prefix + "🚫" * 12
+    await stats_repo.add_chat_stopword(chat_id, prefix)
+    await stats_repo.add_chat_stopword(chat_id, word)
+    keyboard = build_stopwords_keyboard(chat_id, [word])
+    payload = keyboard.inline_keyboard[0][0].callback_data
+    assert len(payload.encode("utf-8")) <= 64
+
+    router = create_stats_router(StatsService(stats_repo, Tokenizer()), None, None, None)
+    remove = next(
+        handler.callback for handler in router.callback_query.handlers
+        if handler.callback.__name__ == "cb_stopword_del"
+    )
+    bot = SimpleNamespace(get_chat_member=AsyncMock(
+        return_value=SimpleNamespace(status=ChatMemberStatus.ADMINISTRATOR),
+    ))
+    callback = SimpleNamespace(
+        data=f"sw_del:{chat_id}:{prefix}",
+        message=SimpleNamespace(edit_text=AsyncMock()),
+        from_user=SimpleNamespace(id=10),
+        answer=AsyncMock(),
+    )
+    await remove(callback, bot)
+    assert await stats_repo.list_chat_stopwords(chat_id) == {prefix, word}
+    callback.data = payload
+    await remove(callback, bot)
+    assert await stats_repo.list_chat_stopwords(chat_id) == {prefix}
 
 
 class _FakeBot:

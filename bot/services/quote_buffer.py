@@ -16,6 +16,7 @@ class BufferedMessage:
     reply_author: str = ""
     reply_text: str = ""
     photo_file_id: str | None = None
+    message_thread_id: int | None = None
 
 
 class QuoteMessageBuffer:
@@ -39,13 +40,17 @@ class QuoteMessageBuffer:
             self._chats.popitem(last=False)
 
     def get_sequence(
-        self, chat_id: int, start_message_id: int, count: int
+        self, chat_id: int, start_message_id: int, count: int,
+        *, thread_id: int | None = None,
     ) -> list[BufferedMessage] | None:
         count = max(1, min(5, count))
         buf = self._chats.get(chat_id)
         if not buf:
             return None
-        items = list(buf)
+        items = sorted(
+            (item for item in buf if item.message_thread_id == thread_id),
+            key=lambda item: item.message_id,
+        )
         for idx, item in enumerate(items):
             if item.message_id == start_message_id:
                 return items[idx : idx + count]
