@@ -74,7 +74,7 @@ def test_scoped_bot_commands_have_no_duplicates():
     assert "rank" not in private_cmds
     assert "wc" not in private_cmds
     assert "lottery_roster" not in private_cmds
-    assert {"menu", "acg", "lottery", "fortune", "q", "version", "cancel", "help"} == set(
+    assert {"menu", "acg", "lottery", "fortune", "q", "id", "version", "cancel", "help"} == set(
         private_cmds
     )
 
@@ -84,7 +84,7 @@ def test_scoped_bot_commands_have_no_duplicates():
     assert "rank" not in group_cmds
     assert "version" not in group_cmds
     assert "lottery_roster" not in group_cmds
-    assert {"menu", "wc", "acg", "fortune", "lottery", "q", "help"} == set(
+    assert {"menu", "wc", "acg", "fortune", "lottery", "q", "id", "help"} == set(
         group_cmds
     )
 

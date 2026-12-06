@@ -357,3 +357,36 @@ class StatsRepo:
         ) as cur:
             rows = await cur.fetchall()
         return {str(r["word"]) for r in rows}
+
+    async def find_user_id_by_username(
+        self, username: str, chat_id: int | None = None
+    ) -> int | None:
+        cleaned = username.strip().lstrip("@").lower()
+        if not cleaned:
+            return None
+        if chat_id is not None:
+            async with self.db.conn.execute(
+                """
+                SELECT user_id
+                FROM user_daily_stats
+                WHERE chat_id = ? AND LOWER(username) = ?
+                ORDER BY stat_date DESC
+                LIMIT 1
+                """,
+                (chat_id, cleaned),
+            ) as cur:
+                row = await cur.fetchone()
+                if row:
+                    return int(row["user_id"])
+        async with self.db.conn.execute(
+            """
+            SELECT user_id
+            FROM user_daily_stats
+            WHERE LOWER(username) = ?
+            ORDER BY stat_date DESC
+            LIMIT 1
+            """,
+            (cleaned,),
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["user_id"]) if row else None

@@ -25,6 +25,7 @@ from bot.handlers import (
     create_lottery_router,
     create_quote_router,
     create_stats_router,
+    create_userinfo_router,
     execute_lottery_draw_and_notify,
 )
 from bot.render import FontManager, RenderPool, render_wordcloud_png
@@ -47,6 +48,7 @@ def build_private_commands() -> list[BotCommand]:
         BotCommand(command="lottery", description="发起抽奖（群抽奖/活跃榜/指定名单）"),
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
+        BotCommand(command="id", description="查询自己或指定用户的 TG 信息"),
         BotCommand(command="cancel", description="取消当前进行中的向导"),
         BotCommand(command="help", description="查看功能与指令速查"),
         BotCommand(command="version", description="查看当前版本与更新日志"),
@@ -61,6 +63,7 @@ def build_group_commands() -> list[BotCommand]:
         BotCommand(command="fortune", description="抽取今日运势（每日一签）"),
         BotCommand(command="q", description="回复消息一键生成气泡贴纸"),
         BotCommand(command="lottery", description="发起或查看本群抽奖活动"),
+        BotCommand(command="id", description="查询自己或被回复用户的 TG 信息"),
         BotCommand(command="menu", description="打开本群互动面板"),
         BotCommand(command="help", description="查看指令速查与重算说明"),
     ]
@@ -205,6 +208,7 @@ async def _run_bot(config: Config, resources: AsyncExitStack) -> None:
     dp.include_router(
         create_quote_router(quote_buffer, avatar_cache, render_pool, font_manager)
     )
+    dp.include_router(create_userinfo_router(stats_repo))
     dp.include_router(create_collector_router(quote_buffer))
 
     scheduler.start()
