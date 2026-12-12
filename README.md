@@ -1,4 +1,12 @@
+<div align="center">
+<img src="assets/icon.svg" width="96" alt="RoxySparkBot icon">
+
 # RoxySparkBot
+
+**轻量级 Telegram 群互动与活动工具 Bot**
+
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) ![Python](https://img.shields.io/badge/Python-3776AB) [![Release](https://img.shields.io/github/v/release/kurumiZafkiel12/RoxySparkBot)](https://github.com/kurumiZafkiel12/RoxySparkBot/releases)
+</div>
 
 轻量级 Telegram **群互动与活动工具 Bot**（Python 3.11+ / `aiogram 3.x` / `aiosqlite` WAL / `APScheduler` / 纯 `Pillow` 渲染），面向 **1.9G 小内存 VPS** 设计，常驻内存可控，与安全群管机器人（如 `RezeGuardBot`）职责完全隔离。
 
