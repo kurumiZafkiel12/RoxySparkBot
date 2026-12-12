@@ -133,3 +133,7 @@ python scripts/render_samples.py
 # 离线内存基准压测（实测 jieba + 并发渲染 RSS 占用）
 python scripts/bench_memory.py
 ```
+
+## 许可证
+
+GPL-3.0，见 [LICENSE](LICENSE)。
